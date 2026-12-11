@@ -1,7 +1,7 @@
 # Manual de CalcoCad
 
-Guía completa: instalación, uso, calibración, geometría, formatos, precisión y arquitectura. Para una
-introducción rápida, mira el [README](../README.md).
+Guía completa: instalación, uso, calibración, geometría, formatos, precisión y arquitectura. El [README](../README.md) tiene una guía
+de instalación y uso en inglés.
 
 ## 1. Instalación y arranque en Windows 11
 
