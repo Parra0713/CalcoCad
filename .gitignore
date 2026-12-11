@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Entornos virtuales y cachés
+.venv
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Salidas locales (exportaciones e informes que no son ejemplos)
+salida/
+!ejemplos/salida/
+*.zip

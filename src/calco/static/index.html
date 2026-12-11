@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calco a CAD</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f7c80'/%3E%3Cpath d='M7 23 L13 9 L19 18 L25 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 25 L12 8 L19 19 L27 10" /></svg><span>Calco a CAD</span></div>
+  <label class="btn primary" id="btnOpen" tabindex="0">Abrir imagen<input type="file" id="fileInput" accept="image/*,.heic,.heif,.tif,.tiff" hidden></label>
+  <span id="fileName" class="muted"></span>
+  <div class="calchip" id="calChip" hidden></div>
+  <div class="spacer"></div>
+  <div class="exports">
+    <select id="straighten" title="Al exportar, cada pieza se gira según su forma: lados rectos a 0°/90°, formas alargadas por su eje, círculos sin girar. La vista sobre la foto no cambia.">
+      <option value="auto">Enderezar al exportar</option>
+      <option value="horizontal">Enderezar, lado largo horizontal</option>
+      <option value="no">Exportar sin girar</option>
+    </select>
+    <select id="dxfStyle" title="Cómo se escriben las curvas en el DXF">
+      <option value="polilinea">DXF con polilíneas</option>
+      <option value="spline">DXF con splines</option>
+    </select>
+    <button class="btn" id="btnSvg" disabled>Exportar SVG</button>
+    <button class="btn" id="btnDxf" disabled>Exportar DXF</button>
+    <button class="btn" id="btnReport" disabled title="ZIP con SVG, DXF, imagen de verificación e informe">Informe</button>
+  </div>
+  <button class="btn ghost" id="btnGuide">Cómo calcar</button>
+</header>
+
+<div class="layout">
+  <aside class="panel" id="panel">
+    <section id="secCal">
+      <h2>Calibración</h2>
+      <div id="calInfo" class="calinfo empty">Abre una imagen para empezar.</div>
+      <div class="row wrap">
+        <button class="btn small" data-tool="clic_cuadro" title="Nivel 2: clic sobre el trazo del cuadro">Clic en cuadro</button>
+        <button class="btn small" data-tool="esquinas" title="Nivel 3: marca las 4 esquinas">4 esquinas</button>
+        <button class="btn small" data-tool="dos_puntos" title="Nivel 4: dos puntos y su distancia real">2 puntos</button>
+        <button class="btn small ghost" id="btnAutoCal">Automática</button>
+      </div>
+      <div class="grid2">
+        <label>Lado del cuadro (mm)<input type="number" id="refSize" step="0.1" min="1" value="20"></label>
+        <label>Medir el lado sobre
+          <select id="sqConv"><option value="eje">el eje del trazo</option><option value="interior">el borde interior</option><option value="exterior">el borde exterior</option></select>
+        </label>
+      </div>
+      <details>
+        <summary>Escaneo y hoja</summary>
+        <div class="grid2">
+          <label>Resolución (dpi)<input type="number" id="dpiIn" step="1" min="50" placeholder="300"></label>
+          <div class="end"><button class="btn small" id="btnDpi">Usar dpi</button></div>
+          <label>Hoja
+            <select id="paperSize"><option value="carta">Carta</option><option value="a4">A4</option><option value="a3">A3</option><option value="personalizado">Personalizada</option></select>
+          </label>
+          <div class="end"><button class="btn small" id="btnPaper">Usar la hoja</button></div>
+          <label class="custom" hidden>Ancho (mm)<input type="number" id="paperW" step="0.1"></label>
+          <label class="custom" hidden>Alto (mm)<input type="number" id="paperH" step="0.1"></label>
+        </div>
+      </details>
+      <details id="calLogBox"><summary>Intentos automáticos</summary><ul id="calLog" class="log"></ul></details>
+      <p class="hint">Plantilla con marcadores (la referencia más precisa):
+        <a href="/api/plantilla.pdf?tamano=carta">Carta</a>, <a href="/api/plantilla.pdf?tamano=a4">A4</a>, <a href="/api/plantilla.pdf?tamano=a3">A3</a>.
+        Imprímela al 100 %.</p>
+    </section>
+
+    <section id="secDet">
+      <h2>Detección del trazo</h2>
+      <label class="slider"><span class="lbl">Sensibilidad <output id="sensOut">0.50</output></span>
+        <input type="range" id="sens" min="0" max="1" step="0.01" value="0.5"></label>
+      <label class="slider"><span class="lbl">Unir huecos de hasta <output id="gapOut">8.0</output> veces el grosor</span>
+        <input type="range" id="gap" min="0" max="20" step="0.5" value="8"></label>
+      <div class="grid2">
+        <label>Pieza mínima (mm)<input type="number" id="minPiece" step="0.5" min="0" value="2"></label>
+        <label class="check"><input type="checkbox" id="ignColor"> Ignorar tinta de color</label>
+      </div>
+      <div class="readout" id="strokeInfo">Grosor del trazo: —</div>
+    </section>
+
+    <section id="secGeo">
+      <h2>Geometría</h2>
+      <label class="slider"><span class="lbl">Suavizado <output id="smOut">0.15</output> mm</span>
+        <input type="range" id="smooth" min="0" max="1" step="0.01" value="0.15"></label>
+      <div class="grid2">
+        <label>Modo
+          <select id="mode">
+            <option value="replica">Réplica</option>
+            <option value="pared_interior">Pared interior</option>
+            <option value="pared_exterior">Pared exterior</option>
+            <option value="literal">Trazo literal</option>
+          </select>
+        </label>
+        <label id="literalBox" hidden>Línea
+          <select id="literalEdge"><option value="eje">eje del trazo</option><option value="interior">borde interior</option><option value="exterior">borde exterior</option></select>
+        </label>
+        <label id="wallBox" hidden>Pared (mm)<input type="number" id="wall" step="0.1" min="0.2" value="2"></label>
+      </div>
+      <div id="clearBox">
+        <label class="slider"><span class="lbl">Holgura <output id="clrOut">+0.00</output> mm</span>
+          <input type="range" id="clr" min="-2" max="2" step="0.05" value="0"></label>
+        <p class="hint" id="clrHelp"></p>
+      </div>
+      <div class="grid2">
+        <label>Esquinas al desplazar
+          <select id="join"><option value="mitre">afiladas</option><option value="round">redondeadas</option></select>
+        </label>
+        <label>Curvas
+          <select id="output"><option value="bezier">Bézier (≤ 0.05 mm)</option><option value="polilinea">polilínea densa</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="snapGeo"> Rectas, arcos y círculos exactos</label>
+        <label>Tolerancia (mm)<input type="number" id="snapTol" step="0.01" min="0.01" value="0.08"></label>
+      </div>
+      <div id="snapReport" class="readout small"></div>
+    </section>
+
+    <section id="secBias">
+      <h2>Sesgo del lápiz</h2>
+      <div class="readout" id="biasInfo">Sin perfil.</div>
+      <div class="row wrap">
+        <label class="check"><input type="checkbox" id="biasOn"> Compensar</label>
+        <button class="btn small" data-tool="sesgo" title="Clic dentro del calco de un objeto de medida conocida">Medir con un objeto conocido</button>
+        <button class="btn small ghost" id="btnBiasReset">Reiniciar</button>
+      </div>
+      <div class="grid2" id="biasForm" hidden>
+        <label>Objeto<select id="biasKind"><option value="circulo">círculo (moneda)</option><option value="rectangulo">rectángulo (bloque)</option></select></label>
+        <label>Medida real (mm)<input type="text" id="biasDims" placeholder="ej. 23.3 o 20 × 20"></label>
+      </div>
+    </section>
+
+    <section id="secPieces">
+      <h2>Piezas</h2>
+      <div id="pieceList" class="list"><p class="muted">Nada detectado todavía.</p></div>
+      <div id="openList"></div>
+      <h3>Agujeros por medida</h3>
+      <div class="grid2">
+        <label>Diámetro / ancho (mm)<input type="number" id="holeSize" step="0.05" min="0.2" value="3"></label>
+        <div class="row end">
+          <button class="btn small" data-tool="agujero">Círculo</button>
+          <button class="btn small" data-tool="ranura">Ranura</button>
+        </div>
+      </div>
+      <div id="holeList" class="list small"></div>
+      <div class="row"><button class="btn small ghost" id="btnClearJoins">Quitar uniones manuales</button></div>
+    </section>
+  </aside>
+
+  <main class="stage">
+    <div class="toolbar" role="toolbar" aria-label="Herramientas">
+      <button class="tool active" data-tool="navegar" title="Mover y clasificar lazos (Esc)">Mover</button>
+      <button class="tool" data-tool="medir" title="Medir entre 2 puntos (M)">Medir</button>
+      <button class="tool" data-tool="unir" title="Unir dos extremos de un trazo abierto (U)">Unir</button>
+      <button class="tool" id="btnLupa" title="Lupa (L)">Lupa</button>
+      <span class="sep"></span>
+      <button class="tool" id="btnFit" title="Encuadrar (F)">Encuadrar</button>
+      <select id="viewMode" title="Visores">
+        <option value="both">Foto y máscara</option>
+        <option value="photo">Solo foto</option>
+        <option value="mask">Solo máscara</option>
+      </select>
+      <label class="check"><input type="checkbox" id="showContact" checked> Contorno de contacto</label>
+      <span class="spacer"></span>
+      <span id="busy" class="busy" hidden>calculando…</span>
+      <span id="resBadge" class="badge"></span>
+    </div>
+    <div class="viewers" id="viewers">
+      <div class="viewer" id="vPhoto">
+        <canvas id="cPhoto"></canvas>
+        <canvas id="cLupa" class="lupa" width="230" height="230" hidden></canvas>
+        <div class="drop" id="drop"><p>Arrastra aquí la foto o el escaneo del calco</p><p class="muted">JPG, PNG, TIFF, HEIC (iPhone), WEBP</p></div>
+      </div>
+      <div class="viewer" id="vMask"><canvas id="cMask"></canvas><span class="vlabel">Máscara de trazos</span></div>
+    </div>
+    <div class="prompt" id="prompt" hidden></div>
+    <footer class="status"><span id="statusTool"></span><span id="statusPos"></span><span id="statusTime"></span>
+      <span class="legend" title="Colores de los trazos">
+        <i class="lg ink"></i>pieza exportada <i class="lg contact"></i>contacto (antes de holgura) <i class="lg amber"></i>reconstruido <i class="lg cal"></i>calibración <i class="lg join"></i>unión
+      </span>
+    </footer>
+  </main>
+</div>
+
+<div class="menu" id="roleMenu" hidden>
+  <button data-rol="pieza">Pieza</button>
+  <button data-rol="agujero">Agujero</button>
+  <button data-rol="ignorado">No es pieza</button>
+  <button data-rol="auto">Automático</button>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<dialog id="guide">
+  <article>
+    <h2>Cómo calcar para obtener buenas medidas</h2>
+    <ol>
+      <li><b>Fija la hoja</b> con cinta para que no se mueva. Si puedes, usa la plantilla con marcadores impresa al 100 % y comprueba su regla con calibre.</li>
+      <li><b>Lápiz casi vertical y siempre con el mismo ángulo</b>, punta afilada o portaminas de 0.5 mm. La punta va pegada al borde de la pieza, por fuera.</li>
+      <li><b>La pieza no se mueve</b> durante el calco. Si levantas el lápiz, retoma en el mismo punto; la app une huecos cortos y marca los largos.</li>
+      <li><b>Agujeros:</b> trázalos por dentro. Si el lápiz no cabe, marca el centro con una cruz pequeña y luego inserta el agujero con su diámetro medido con calibre.</li>
+      <li><b>Referencia en la misma hoja:</b> la plantilla, o un cuadro de 20 mm dibujado con regla, lejos de las piezas pero no en una esquina.</li>
+      <li><b>Foto:</b> de frente, con luz difusa y sin la sombra del celular. Un escaneo plano es lo más preciso.</li>
+    </ol>
+    <p class="hint">Error típico del calco a mano: 0.2–0.5 mm. En piezas con chaflán o borde redondeado el lápiz sigue la silueta más ancha. Para compensar tu forma de calcar, mide el sesgo del lápiz con una moneda o un bloque calibrado.</p>
+    <form method="dialog"><button class="btn primary">Entendido</button></form>
+  </article>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
