@@ -93,14 +93,17 @@ _CYC = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
 
 def _neighbors_count(skel: np.ndarray) -> np.ndarray:
     """Número de cruce (transiciones 0→1 alrededor del píxel). 1 = extremo, 2 = línea, ≥3 = bifurcación.
-    A diferencia de contar vecinos, no confunde las esquinas en escalera con bifurcaciones."""
+    A diferencia de contar vecinos, no confunde las esquinas en escalera con bifurcaciones.
+    Only skeleton pixels are evaluated (the skeleton is sparse); every other pixel is 0."""
     sk = np.pad(skel.astype(np.uint8), 1)
-    h, w = skel.shape
-    nb = [sk[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy, dx in _CYC]
-    cn = np.zeros((h, w), np.int16)
-    for i in range(8):
-        cn += ((nb[i] == 0) & (nb[(i + 1) % 8] == 1)).astype(np.int16)
-    cn[~skel.astype(bool)] = 0
+    cn = np.zeros(skel.shape, np.int16)
+    ys, xs = np.nonzero(skel.astype(bool))
+    if ys.size:
+        nb = [sk[ys + 1 + dy, xs + 1 + dx] for dy, dx in _CYC]
+        c = np.zeros(ys.size, np.int16)
+        for i in range(8):
+            c += (nb[i] == 0) & (nb[(i + 1) % 8] == 1)
+        cn[ys, xs] = c
     return cn
 
 
