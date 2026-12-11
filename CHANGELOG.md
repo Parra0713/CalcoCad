@@ -1,4 +1,27 @@
-# Cambios
+# Changelog
+
+Entries before 1.4.0 are kept in their original Spanish.
+
+## 1.4.0
+
+- **English and Spanish interface, with a language selector** in the top bar. Everything the user sees
+  is translated: interface, warnings, errors, the check report and the template PDF. The language is
+  remembered in the browser (the first time, the browser's language is used, or English). Switching
+  language recomputes nothing and keeps the open image.
+- **Adding a language takes one file**: copy `src/calco/locales/en.json` to `<code>.json` and translate
+  it. No code change; `tests/test_i18n.py` checks keys and parameters.
+- The code, docstrings, comments and documentation are now in English. The manual is in
+  `docs/MANUAL.md` (English) and `docs/MANUAL.es.md` (Spanish); the README also has a Spanish version.
+- API routes and JSON fields are in English (`/api/open`, `/api/{sid}/state`, `/calibrate/click`,
+  `/export.svg`, `/report.zip`, `/template.pdf?size=letter`…). Exported parts are named `part_1`… and
+  DXF layers `PART_1`… in every language.
+- Renamed files and options: `start.bat` / `start.sh` (were `iniciar.*`), `templates/` (was
+  `plantillas/`), `examples/` (was `ejemplos/`), `--port` and `--no-browser` (were `--puerto` and
+  `--sin-navegador`, still accepted, as is `CALCO_PUERTO`; `CALCO_PORT` is new), and
+  `python -m calco.synth --output` (`--salida` still works). The pencil profile is saved as
+  `pencil_profile.json`; the old `perfil_lapiz.json` is still read. The Python environment stays in
+  `%LOCALAPPDATA%\CalcoCAD\venv`.
+- Detection, calibration and geometry are unchanged.
 
 ## 1.3.0
 

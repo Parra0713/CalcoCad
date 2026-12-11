@@ -1,11 +1,11 @@
-"""Curvas: refinamiento subpíxel del borde, suavizado en mm con esquinas vivas, ajuste Bézier y
-snap geométrico (rectas, arcos, círculos).
+"""Curves: sub-pixel edge refinement, smoothing in mm with sharp corners, Bézier fitting and
+geometric snap (lines, arcs, circles).
 
-Representación de una trayectoria cerrada: lista de segmentos consecutivos
-  ("L", p0, p1)                       recta
-  ("A", p0, p1, centro, radio, ccw)   arco circular (ccw en el sistema de la pieza, Y hacia abajo)
-  ("C", p0, c1, c2, p1)               Bézier cúbica
-El final de cada segmento coincide con el inicio del siguiente y el último cierra en el primero.
+A closed path is a list of consecutive segments
+  ("L", p0, p1)                       line
+  ("A", p0, p1, centre, radius, ccw)  circular arc (ccw in the part's system, Y pointing down)
+  ("C", p0, c1, c2, p1)               cubic Bézier
+The end of each segment is the start of the next and the last one closes on the first.
 """
 
 from __future__ import annotations
@@ -16,17 +16,17 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, map_coordinates
 
 # ---------------------------------------------------------------------------------------------
-# Refinamiento subpíxel
+# Sub-pixel refinement
 
 
 def refine_edge(pts: np.ndarray, Dn: np.ndarray, labels: np.ndarray, label: int, level: float = 0.5,
                 region_is_ink: bool = False) -> np.ndarray:
-    """Mueve cada punto del contorno de píxeles (centros de píxel de la región) al cruce de media
-    altura del perfil de oscuridad, buscando desde la región hacia la tinta. El primer cruce es el
-    borde del trazo que mira a la región: el borde de contacto.
+    """Move each point of the pixel outline (pixel centres of the region) to the half-height crossing
+    of the darkness profile, searching from the region towards the ink. The first crossing is the
+    stroke edge facing the region: the contact edge.
 
-    Con `region_is_ink=True` el contorno pertenece a un componente de tinta y se busca desde fuera
-    del componente hacia dentro (borde exterior del trazo, modo trazo literal)."""
+    With `region_is_ink=True` the outline belongs to an ink component and the search goes from outside
+    the component inwards (outer edge of the stroke, literal stroke mode)."""
     P = pts.astype(np.float64)
     n = len(P)
     if n < 8:
@@ -36,7 +36,7 @@ def refine_edge(pts: np.ndarray, Dn: np.ndarray, labels: np.ndarray, label: int,
     tn = np.linalg.norm(tan, axis=1, keepdims=True)
     tan = tan / np.maximum(tn, 1e-9)
     nrm = np.stack([tan[:, 1], -tan[:, 0]], axis=1)
-    # Orientar la normal hacia fuera de la región (hacia la tinta).
+    # Orient the normal out of the region (towards the ink).
     probe = P + 1.0 * nrm
     xi = np.clip(np.round(probe[:, 0]).astype(int), 0, labels.shape[1] - 1)
     yi = np.clip(np.round(probe[:, 1]).astype(int), 0, labels.shape[0] - 1)
@@ -44,7 +44,7 @@ def refine_edge(pts: np.ndarray, Dn: np.ndarray, labels: np.ndarray, label: int,
     if inside_frac > 0.5:
         nrm = -nrm
     if region_is_ink:
-        nrm = -nrm  # apunta hacia dentro del trazo; t negativo queda fuera (papel)
+        nrm = -nrm  # points into the stroke; negative t is outside (paper)
         t = np.arange(-3.0, 2.5001, 0.1)
     else:
         t = np.arange(-1.5, 4.0001, 0.1)
@@ -58,7 +58,7 @@ def refine_edge(pts: np.ndarray, Dn: np.ndarray, labels: np.ndarray, label: int,
     p0 = prof[np.arange(n), k]
     p1 = prof[np.arange(n), k + 1]
     tc = t[k] + (level - p0) / np.maximum(p1 - p0, 1e-6) * 0.1
-    tc = np.where(has, tc, 0.5)  # sin cruce claro: borde binario (medio píxel)
+    tc = np.where(has, tc, 0.5)  # no clear crossing: binary edge (half a pixel)
     return P + tc[:, None] * nrm
 
 
@@ -67,9 +67,9 @@ def _outward_normals(P: np.ndarray, labels: np.ndarray, label: int) -> np.ndarra
     tan = np.roll(sm, -1, axis=0) - np.roll(sm, 1, axis=0)
     tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-9)
     nrm = np.stack([tan[:, 1], -tan[:, 0]], axis=1)
-    # ¿Hacia qué lado queda la región? Se cuenta a varias distancias y por ambos lados: el borde refinado
-    # (subpíxel) puede quedar 1-2 px dentro del trazo, y mirando solo a 1 px los dos lados son tinta y
-    # la orientación salía al azar (las normales quedaban apuntando hacia dentro de la pieza).
+    # Which side is the region on? It is counted at several distances and on both sides: the refined
+    # (sub-pixel) edge can sit 1-2 px inside the stroke, and looking only 1 px away both sides are ink and
+    # the orientation came out at random (the normals ended up pointing into the part).
     H, W = labels.shape
     plus = minus = 0
     for d in (1.0, 2.0, 3.0, 5.0, 8.0):
@@ -89,9 +89,9 @@ def _outward_normals(P: np.ndarray, labels: np.ndarray, label: int) -> np.ndarra
 
 def thin_backing_mask(P: np.ndarray, ink: np.ndarray, labels: np.ndarray, label: int, w: float,
                       min_frac: float = 0.45, max_span_w: float = 5.0) -> np.ndarray | None:
-    """Marca los tramos donde el lápiz se levantó a medias: el borde de contacto se mete en el trazo y
-    detrás queda muy poca tinta (menos de ~0.45 del grosor). Esos tramos se reinterpolan como un hueco.
-    Una muesca real de la pieza no se marca porque el trazo la rodea con su grosor completo."""
+    """Mark the sections where the pencil half-lifted: the contact edge dips into the stroke and very
+    little ink is left behind it (less than ~0.45 of the width). Those sections are re-interpolated as a gap.
+    A real notch of the part is not marked because the stroke surrounds it with its full width."""
     n = len(P)
     if n < 10 or w <= 0:
         return None
@@ -103,21 +103,21 @@ def thin_backing_mask(P: np.ndarray, ink: np.ndarray, labels: np.ndarray, label:
     v = ink[yi, xi]
     has = v.any(axis=1)
     a = np.argmax(v, axis=1)
-    # largo de la primera racha de tinta
+    # length of the first run of ink
     after = np.where(np.arange(len(t))[None, :] >= a[:, None], v, True)
     b = np.argmin(after, axis=1)
     b = np.where(after.all(axis=1), len(t), b)
     thick = (b - a) * 0.5
-    # Si detrás de la capa fina vuelve a haber tinta, es un hueco interno del trazo (el borde de
-    # contacto está bien): no se marca.
+    # If there is ink again behind the thin layer, it is a gap inside the stroke (the contact edge is
+    # fine): not marked.
     resumes = (np.arange(len(t))[None, :] > b[:, None]) & v
-    # Grosor propio de ESTE contorno: con varios objetos, uno calcado con trazo fuerte y grueso sube la
-    # mediana global y los calcados más suaves parecerían "lápiz levantado" en todo su recorrido.
+    # Width of THIS outline: with several objects, one traced with a strong, thick stroke raises the
+    # global median and the ones traced more softly would look "half-lifted" all along.
     ok = has & ~resumes.any(axis=1)
     if ok.sum() >= 10:
         w = float(min(w, max(1.0, np.median(thick[ok]))))
-    # Comparar con el grosor local del mismo trazo (mediana móvil a lo largo del anillo): una muesca
-    # deja detrás bastante menos tinta que el trazo a ambos lados, aunque el lápiz sea irregular.
+    # Compare with the local width of the same stroke (moving median along the ring): a notch leaves
+    # much less ink behind it than the stroke on both sides, even with an uneven pencil.
     from scipy.ndimage import median_filter
 
     win_pts = int(max(9, 6 * w)) | 1
@@ -125,7 +125,7 @@ def thin_backing_mask(P: np.ndarray, ink: np.ndarray, labels: np.ndarray, label:
     m = has & ~resumes.any(axis=1) & ((thick < min_frac * w) | ((thick < 0.6 * local) & (thick < 0.75 * w)))
     if not m.any():
         return None
-    # descartar rachas largas (trazo débil de verdad) y ensanchar las cortas
+    # drop long runs (a genuinely faint stroke) and widen the short ones
     out = np.zeros(n, bool)
     grow = int(np.ceil(0.6 * w))
     idx = np.nonzero(m)[0]
@@ -137,16 +137,16 @@ def thin_backing_mask(P: np.ndarray, ink: np.ndarray, labels: np.ndarray, label:
         if len(r) > max_span_w * w:
             continue
         if len(r) < max(2.0, 0.75 * w):
-            continue  # poro del grano del grafito, no un lápiz levantado (eso abarca al menos ~1 grosor)
+            continue  # a pore of the graphite grain, not a lifted pencil (that covers at least ~1 width)
         lo, hi = int(r[0]) - grow, int(r[-1]) + grow
-        if r[0] > r[-1]:  # racha que da la vuelta
+        if r[0] > r[-1]:  # run that wraps around
             hi += n
         out[np.arange(lo, hi + 1) % n] = True
     return out if out.any() else None
 
 
 # ---------------------------------------------------------------------------------------------
-# Interpolación de huecos del lápiz
+# Interpolation of pencil gaps
 
 
 def _angle(u, v) -> float:
@@ -157,7 +157,7 @@ def _angle(u, v) -> float:
 
 
 def _side_points(P: np.ndarray, order: np.ndarray, start: int, step: int, length: float) -> np.ndarray:
-    """Puntos consecutivos del anillo desde `start` en dirección `step` hasta acumular `length`."""
+    """Consecutive ring points from `start` in direction `step` until `length` is accumulated."""
     n = len(order)
     pts = [P[order[start % n]]]
     acc = 0.0
@@ -173,9 +173,9 @@ def _side_points(P: np.ndarray, order: np.ndarray, start: int, step: int, length
 
 
 def _side_model(P, order, start, step, win, tol):
-    """Modelo local de un lado del hueco: recta o arco ajustado sobre la mayor ventana (win, win/2,
-    win/4) que el modelo explique con residuo < tol. Así una esquina cercana al ancla no contamina
-    la tangente. Devuelve (tangente unitaria en el ancla en sentido de avance, curvatura, tipo)."""
+    """Local model of one side of the gap: a line or arc fitted over the largest window (win, win/2,
+    win/4) that the model explains with residual < tol. That way a corner near the anchor does not
+    spoil the tangent. Returns (unit tangent at the anchor in the forward direction, curvature, kind)."""
     anchor = P[order[start % len(order)]]
     for frac in (1.0, 0.5, 0.25):
         S = _side_points(P, order, start, step, win * frac)
@@ -187,37 +187,37 @@ def _side_model(P, order, start, step, win, tol):
         span_len = float(np.sum(np.linalg.norm(np.diff(S, axis=0), axis=1)))
         cc, R, dev = fit_circle(S)
         dev_rms = float(np.sqrt(np.mean((np.linalg.norm(S - cc, axis=1) - R) ** 2)))
-        # un arco de lado debe ser suave: barrido < ~60° en la ventana (si no, es una esquina)
+        # a side arc must be gentle: sweep < ~60° in the window (otherwise it is a corner)
         is_arc = dev < tol and R >= span_len and r > 1.8 * dev_rms + 0.002
         k_fit = (1.0 / R) if (dev < tol and R > 0) else 0.0
         if r < tol and rmax < 1.5 * tol and not is_arc:
             if np.dot(d, fwd) < 0:
                 d = -d
-            # se devuelve la curvatura del círculo ajustado: un arco suave casi recto en la ventana
-            # sigue "explicando" el giro a través del hueco
-            return d, k_fit, "recta", S
+            # the curvature of the fitted circle is returned: a gentle, almost straight arc in the window
+            # still "explains" the turn across the gap
+            return d, k_fit, "line", S
         if is_arc:
             rad = anchor - cc
             tg = np.array([-rad[1], rad[0]]) / max(np.linalg.norm(rad), 1e-12)
             if np.dot(tg, fwd) < 0:
                 tg = -tg
-            return tg, 1.0 / R, "arco", S
-    return None, 0.0, "nada", None
+            return tg, 1.0 / R, "arc", S
+    return None, 0.0, "none", None
 
 
 def fill_masked_spans(P: np.ndarray, mask: np.ndarray, win: float = 1.0, k: int = 6,
                       corner_deg: float = 35.0, straight_tol: float = 0.025, allow_corners: bool = True,
                       grow: float = 0.0) -> np.ndarray:
-    """Reemplaza los tramos del anillo que salieron de un puente (hueco del lápiz) por una curva de
-    Hermite entre los bordes reales a ambos lados, con las tangentes de un modelo local (recta o arco)
-    de cada lado. Si ambos lados son rectos y forman un ángulo claro, reconstruye la esquina con dos
-    rectas (el lápiz suele levantarse justo en las esquinas)."""
+    """Replace the ring sections that came from a bridge (a pencil gap) with a Hermite curve between
+    the real edges on both sides, with the tangents of a local model (line or arc) on each side. If
+    both sides are straight and form a clear angle, the corner is rebuilt with two lines (the pencil
+    tends to lift right at the corners)."""
     n = len(P)
     if mask is None or not mask.any() or mask.all() or n < 3 * k:
         return P
     P = P.copy()
     m = mask.astype(bool)
-    start = int(np.argmin(m))  # un punto no enmascarado
+    start = int(np.argmin(m))  # a point that is not masked
     order = (np.arange(n) + start) % n
     i = 0
     while i < n:
@@ -233,9 +233,9 @@ def fill_masked_spans(P: np.ndarray, mask: np.ndarray, win: float = 1.0, k: int 
         if L > 1e-9:
             ta, ka, kind_a, _ = _side_model(P, order, i - 1, -1, win, straight_tol)
             tb, kb, kind_b, _ = _side_model(P, order, j, +1, win, straight_tol)
-            # ¿Muesca? El tramo se hunde respecto a su cuerda mucho más de lo que explica la curvatura de
-            # los lados: se ensancha el tramo para cubrir las paredes de la muesca.
-            is_corner = (kind_a == "recta" and kind_b == "recta" and ta is not None and tb is not None
+            # A notch? The section sinks below its chord much more than the curvature of the sides explains:
+            # the section is widened to cover the walls of the notch.
+            is_corner = (kind_a == "line" and kind_b == "line" and ta is not None and tb is not None
                          and math.degrees(_angle(ta, tb)) > corner_deg)
             if grow > 0 and j - i >= 2 and not is_corner:
                 ch = (B - A) / L
@@ -267,8 +267,8 @@ def fill_masked_spans(P: np.ndarray, mask: np.ndarray, win: float = 1.0, k: int 
             X = None
             ang = math.degrees(_angle(ta, tb))
             explained = math.degrees(max(ka, kb) * (L + win))
-            straight_a = kind_a == "recta" and ka * (L + win) < math.radians(8)
-            straight_b = kind_b == "recta" and kb * (L + win) < math.radians(8)
+            straight_a = kind_a == "line" and ka * (L + win) < math.radians(8)
+            straight_b = kind_b == "line" and kb * (L + win) < math.radians(8)
             if allow_corners and straight_a and straight_b and ang > corner_deg and ang > explained + 20.0:
                 X = _intersect(A, ta, B, tb)
                 if X is not None and not (np.dot(X - A, ta) > -1e-6 and np.dot(B - X, tb) > -1e-6
@@ -292,7 +292,7 @@ def fill_masked_spans(P: np.ndarray, mask: np.ndarray, win: float = 1.0, k: int 
 
 
 # ---------------------------------------------------------------------------------------------
-# Utilidades de polilíneas
+# Polyline helpers
 
 
 def ring_length(P: np.ndarray, closed: bool = True) -> float:
@@ -327,12 +327,12 @@ def _turn(P: np.ndarray, k: int) -> np.ndarray:
     nb = np.linalg.norm(b, axis=1)
     cosang = np.sum(a * b, axis=1) / np.maximum(na * nb, 1e-12)
     ang = np.arccos(np.clip(cosang, -1, 1))
-    return np.pi - ang  # 0 = recto, pi = vuelta completa
+    return np.pi - ang  # 0 = straight, pi = full turn
 
 
 def detect_corners(P: np.ndarray, step: float, scale: float, min_angle_deg: float = 30.0) -> list[int]:
-    """Esquinas por ángulo de giro a dos escalas: una esquina real mantiene su giro al reducir la
-    escala; un arco suave lo reduce a la mitad. Así un redondeo no se confunde con una esquina."""
+    """Corners by turning angle at two scales: a real corner keeps its angle when the scale is
+    reduced; a gentle arc halves it. That way a rounding is not mistaken for a corner."""
     n = len(P)
     k = max(2, int(round(scale / step)))
     if n < 4 * k + 2:
@@ -375,8 +375,8 @@ def _intersect(c1, d1, c2, d2):
 
 def sharpen_corners(P: np.ndarray, corners: list[int], step: float, round_zone: float, fit_len: float,
                     max_shift: float, straight_tol: float) -> tuple[np.ndarray, list[int]]:
-    """Restituye esquinas vivas redondeadas por la punta del lápiz: ajusta rectas a ambos lados y
-    las intersecta. Solo si ambos lados son rectos cerca de la esquina."""
+    """Restore sharp corners rounded by the pencil tip: fit lines on both sides and intersect
+    them. Only if both sides are straight near the corner."""
     if not corners:
         return P, corners
     n = len(P)
@@ -413,7 +413,7 @@ def sharpen_corners(P: np.ndarray, corners: list[int], step: float, round_zone: 
 
 
 def _smooth_open(Q: np.ndarray, sigma_pts: float) -> np.ndarray:
-    """Suaviza una polilínea abierta dejando fijos sus extremos (reflexión impar)."""
+    """Smooth an open polyline keeping its ends fixed (odd reflection)."""
     if sigma_pts <= 0.3 or len(Q) < 5:
         return Q.copy()
     pad = int(min(len(Q) - 1, math.ceil(3 * sigma_pts)))
@@ -549,11 +549,11 @@ def fit_cubic(Q: np.ndarray, t1: np.ndarray, t2: np.ndarray, tol: float, depth: 
 
 
 def ring_to_path(P: np.ndarray, corners: list[int], tol: float) -> list[tuple]:
-    """Ajusta una trayectoria cerrada de Béziers con continuidad tangente salvo en las esquinas."""
+    """Fit a closed path of Bézier curves with tangent continuity except at the corners."""
     n = len(P)
     segs: list[tuple] = []
     if not corners:
-        # Cerrada suave: arrancamos en un punto cualquiera con la misma tangente en ambos extremos.
+        # Smooth and closed: start at any point with the same tangent at both ends.
         Q = np.vstack([P, P[:1]])
         t = _unit(P[1] - P[-1])
         for c in fit_cubic(Q, t, -t, tol):
@@ -574,7 +574,7 @@ def ring_to_path(P: np.ndarray, corners: list[int], tol: float) -> list[tuple]:
 
 
 # ---------------------------------------------------------------------------------------------
-# Aplanado de trayectorias
+# Path flattening
 
 
 def arc_points(p0, p1, center, radius, ccw, tol=0.005):
@@ -611,8 +611,8 @@ def flatten_path(segs: list[tuple], tol: float = 0.005) -> np.ndarray:
 
 
 def path_max_dev(segs: list[tuple], P: np.ndarray) -> float:
-    """Desviación máxima (mm) entre los puntos originales y la trayectoria ajustada."""
-    from shapely.geometry import LinearRing, Point  # noqa: F401  (import local para no cargar en arranque)
+    """Maximum deviation (mm) between the original points and the fitted path."""
+    from shapely.geometry import LinearRing, Point  # noqa: F401  (local import so it is not loaded at startup)
     from shapely import distance, points, linearrings
 
     F = flatten_path(segs, tol=0.002)
@@ -623,11 +623,11 @@ def path_max_dev(segs: list[tuple], P: np.ndarray) -> float:
 
 
 # ---------------------------------------------------------------------------------------------
-# Snap geométrico: rectas, arcos y círculos
+# Geometric snap: lines, arcs and circles
 
 
 def fit_circle(Q: np.ndarray):
-    """Ajuste algebraico de Kåsa refinado con Gauss-Newton geométrico."""
+    """Kåsa algebraic fit refined with geometric Gauss-Newton."""
     x, y = Q[:, 0], Q[:, 1]
     A = np.stack([x, y, np.ones_like(x)], axis=1)
     b = x ** 2 + y ** 2
@@ -651,20 +651,20 @@ def fit_circle(Q: np.ndarray):
 
 
 def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: float):
-    """Intenta reemplazar cada tramo entre esquinas por recta o arco. Devuelve (segmentos, informe).
-    Un tramo se reemplaza solo si su desviación máxima es ≤ tol."""
+    """Try to replace each section between corners with a line or arc. Returns (segments, report).
+    A section is replaced only if its maximum deviation is ≤ tol."""
     n = len(P)
     report = []
     if not corners:
         c, r, dev = fit_circle(P)
         if dev <= tol and r > min_len / 4:
-            # círculo completo como dos arcos (SVG y DXF lo representan sin ambigüedad)
+            # full circle as two arcs (SVG and DXF represent it unambiguously)
             ccw = signed_area(P) > 0
             a = c + np.array([r, 0.0])
             b = c - np.array([r, 0.0])
-            report.append({"tipo": "círculo", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
+            report.append({"type": "circle", "radius_mm": r, "deviation_mm": dev, "applied": True})
             return [("A", a, b, c, r, ccw), ("A", b, a, c, r, ccw)], report
-        report.append({"tipo": "círculo", "radio_mm": r, "desviacion_mm": dev, "aplicado": False})
+        report.append({"type": "circle", "radius_mm": r, "deviation_mm": dev, "applied": False})
         return None, report
     segs = []
     cs = sorted(corners)
@@ -674,18 +674,18 @@ def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: floa
         Q = P[idx]
         length = ring_length(Q, closed=False)
         p0, p1 = Q[0], Q[-1]
-        # recta
+        # line
         d = _unit(p1 - p0)
         nrm = np.array([-d[1], d[0]])
         dev_line = float(np.max(np.abs((Q - p0) @ nrm))) if len(Q) > 2 else 0.0
         if dev_line <= tol and length >= min_len:
             segs.append(("L", p0, p1))
-            report.append({"tipo": "recta", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": True})
+            report.append({"type": "line", "length_mm": length, "deviation_mm": dev_line, "applied": True})
             any_applied = True
             continue
         if len(Q) >= 6 and length >= min_len:
             c, r, dev = fit_circle(Q)
-            # El arco debe pasar por los extremos: reajustamos el radio al promedio de ambos extremos.
+            # The arc must pass through the ends: the radius is refitted to the mean of both ends.
             if dev <= tol and r < 50 * length:
                 r0 = np.linalg.norm(p0 - c)
                 r1 = np.linalg.norm(p1 - c)
@@ -696,12 +696,12 @@ def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: floa
                     cross = v0[0] * mid[1] - v0[1] * mid[0]
                     ccw = cross > 0
                     segs.append(("A", p0, p1, c, (r0 + r1) / 2, ccw))
-                    report.append({"tipo": "arco", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
+                    report.append({"type": "arc", "radius_mm": r, "deviation_mm": dev, "applied": True})
                     any_applied = True
                     continue
-            report.append({"tipo": "curva libre", "largo_mm": length,
-                           "desviacion_mm": min(dev, dev_line) if len(Q) >= 6 else dev_line, "aplicado": False})
+            report.append({"type": "free_curve", "length_mm": length,
+                           "deviation_mm": min(dev, dev_line) if len(Q) >= 6 else dev_line, "applied": False})
         else:
-            report.append({"tipo": "tramo corto", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": False})
-        segs.append(None)  # tramo libre: se rellena con Bézier
+            report.append({"type": "short_section", "length_mm": length, "deviation_mm": dev_line, "applied": False})
+        segs.append(None)  # free section: filled with Bézier
     return (segs if any_applied else None), report

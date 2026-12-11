@@ -1,339 +1,381 @@
-# Manual de CalcoCad
+**English** · [Español](MANUAL.es.md)
 
-Guía completa: instalación, uso, calibración, geometría, formatos, precisión y arquitectura. El [README](../README.md) tiene una guía
-de instalación y uso en inglés.
+# CalcoCad manual
 
-## 1. Instalación y arranque en Windows 11
+Full guide: installation, use, calibration, geometry, formats, accuracy and architecture. The
+[README](../README.md) has a shorter installation and usage guide.
 
-1. Descarga el proyecto (`git clone https://github.com/Parra0713/CalcoCad.git` o *Code → Download ZIP*
-   en GitHub) y déjalo en cualquier carpeta, por ejemplo `Documentos\CalcoCad`.
-2. Haz doble clic en **`iniciar.bat`**.
-   - La primera vez instala [uv](https://docs.astral.sh/uv/) (gestor de Python, no necesita nada previo),
-     descarga Python 3.12 y las librerías. Tarda unos minutos y necesita internet **solo esa vez**.
-   - Después abre el navegador en `http://127.0.0.1:8765/`. Cierra la ventana negra para salir.
-3. Si `iniciar.bat` no puede instalar uv (antivirus, política de la empresa), instálalo a mano y vuelve
-   al paso 2:
+## 1. Installing and starting on Windows 11
+
+1. Download the project (`git clone https://github.com/Parra0713/CalcoCad.git` or *Code → Download ZIP*
+   on GitHub) and put it in any folder, for example `Documents\CalcoCad`.
+2. Double-click **`start.bat`**.
+   - The first time it installs [uv](https://docs.astral.sh/uv/) (a Python manager that needs nothing
+     beforehand), downloads Python 3.12 and the libraries. It takes a few minutes and needs internet
+     **only that time**.
+   - Then it opens the browser at `http://127.0.0.1:8765/`. Close the black window to quit.
+3. If `start.bat` cannot install uv (antivirus, company policy), install it by hand and go back to
+   step 2:
    ```
    winget install --id=astral-sh.uv -e
    ```
 
-El entorno de Python se guarda en `%LOCALAPPDATA%\CalcoCAD\venv`, fuera de la carpeta del proyecto: así
-OneDrive (o el Escritorio sincronizado) no intenta subir cientos de MB de librerías. Si tenías una versión
-anterior, puedes borrar la carpeta `.venv` que quedó dentro del proyecto.
+The Python environment is stored in `%LOCALAPPDATA%\CalcoCAD\venv`, outside the project folder, so
+OneDrive (or a synced Desktop) does not try to upload hundreds of MB of libraries. If you had an older
+version, you can delete the `.venv` folder left inside the project.
 
-Desde una terminal, en la carpeta del proyecto, también funciona `uv run calco`
-(opciones: `--puerto 9000`, `--sin-navegador`). En Linux o macOS: `./iniciar.sh`.
+From a terminal, in the project folder, `uv run calco` also works (options: `--port 9000`,
+`--no-browser`; the old names `--puerto` and `--sin-navegador` still work). On Linux or macOS:
+`./start.sh`.
 
-El servidor solo escucha en `127.0.0.1`: nadie en tu red puede conectarse.
+The server only listens on `127.0.0.1`: nobody on your network can connect to it.
 
-## 2. Uso en cinco pasos
+## 2. Use in five steps
 
-1. **Abrir imagen**: arrastra la foto o el escaneo (JPG, PNG, TIFF, HEIC de iPhone, WEBP).
-2. **Calibración**: la app prueba sola, de la referencia más precisa a la menos precisa, y muestra cuál
-   usó, la escala en mm/px y la incertidumbre (±mm en 100 mm). Si nada sirve, te pide un clic.
-3. **Revisa las piezas** en los dos visores (foto con vectores y máscara de trazos). En la lista puedes
-   cambiar cada lazo a pieza / agujero / no es pieza. Los trazos abiertos aparecen en rojo con un botón
-   **Unir**. Los tramos ámbar son huecos del lápiz que se reconstruyeron. Si una pieza no aparece
-   porque su contorno quedó abierto, haz clic dentro de ella y elige **Pieza**: la app lo cierra sola.
-4. **Geometría**: modo (réplica, paredes, trazo literal), holgura, suavizado, snap a rectas y arcos,
-   agujeros por medida.
-5. **Exportar SVG / DXF** o el **Informe** (ZIP con SVG, DXF, imagen de verificación e informe en texto y
-   JSON). Puedes exportar solo las piezas marcadas en la lista. Las piezas salen enderezadas (sección 5).
+1. **Open image**: drag in the photo or the scan (JPG, PNG, TIFF, iPhone HEIC, WEBP).
+2. **Calibration**: the app tries on its own, from the most accurate reference to the least, and shows
+   which one it used, the scale in mm/px and the uncertainty (±mm over 100 mm). If nothing works, it
+   asks you for a click.
+3. **Check the parts** in the two views (photo with vectors and stroke mask). In the list you can change
+   each loop to part / hole / not a part. Open strokes show in red with a **Join** button. Amber
+   sections are pencil gaps that were rebuilt. If a part does not appear because its outline is open,
+   click inside it and choose **Part**: the app closes it on its own.
+4. **Geometry**: mode (copy, walls, literal stroke), clearance, smoothing, snapping to lines and arcs,
+   holes by size.
+5. **Export SVG / DXF** or the **Report** (a ZIP with SVG, DXF, a check image and a text and JSON
+   report). You can export only the parts ticked in the list. Parts come out straightened (section 5).
 
-Atajos: rueda = zoom, arrastrar = mover, `L` lupa (con `+`/`−` cambia 6×–10×), `F` encuadrar,
-`M` medir, `U` unir, `Esc` cancelar, `Ctrl+Z` deshace la última esquina.
+Shortcuts: wheel = zoom, drag = pan, `L` magnifier (`+`/`−` change it between 6× and 10×), `F` fit,
+`M` measure, `U` join, `Esc` cancel, `Ctrl+Z` undoes the last corner.
 
-## 3. Cómo calcar
+**Language**: the interface is in English and Spanish; the selector is in the top bar. Switching language
+recomputes nothing and keeps the open image. The choice is remembered in the browser; the first time,
+the browser's language is used, or English if there is no translation for it. The report follows the
+interface language. Part names (`part_1`…) and SVG/DXF layer names are the same in every language, so an
+exported file does not depend on who exported it.
 
-- Fija la hoja con cinta y no muevas la pieza mientras calcas.
-- Lápiz **lo más vertical posible y siempre con el mismo ángulo**, punta afilada o portaminas de 0.5 mm.
-  La punta va pegada al borde de la pieza, por fuera.
-- **Agujeros**: trázalos por dentro. Si el lápiz no cabe, marca el centro con una cruz pequeña; después,
-  con la herramienta *Círculo* (o *Ranura*), haz clic en la cruz y escribe el diámetro medido con calibre.
-- **Referencia en la misma hoja**: la plantilla con marcadores (lo mejor) o un cuadro de 20 mm dibujado
-  con regla, lejos de las piezas y sin tocarlas.
-- **Foto**: de frente, con luz difusa y sin la sombra del celular. Un escaneo plano es lo más preciso.
-- Si levantas el lápiz, retoma en el mismo punto. Los huecos cortos se unen solos; los largos se marcan.
+## 3. How to trace
 
-## 4. Calibración
+- Tape the sheet down and do not move the part while you trace.
+- Hold the pencil **as upright as possible and always at the same angle**, with a sharp tip or a 0.5 mm
+  mechanical pencil. The tip stays against the edge of the part, on the outside.
+- **Holes**: trace them from the inside. If the pencil does not fit, mark the centre with a small cross;
+  later, with the *Circle* (or *Slot*) tool, click the cross and type the diameter measured with a
+  caliper.
+- **Reference on the same sheet**: the marker template (best) or a 20 mm square drawn with a ruler, away
+  from the parts and not touching them.
+- **Photo**: straight on, with diffuse light and without the phone's shadow. A flatbed scan is the most
+  accurate.
+- If you lift the pencil, start again at the same spot. Short gaps are joined automatically; long ones
+  are marked.
 
-| Nivel | Referencia | Cuándo | Qué corrige |
+## 4. Calibration
+
+| Level | Reference | When | What it corrects |
 |---|---|---|---|
-| 0 | **Plantilla con marcadores** (PDF desde la app: Carta, A4, A3) | Siempre que puedas | Perspectiva de toda la hoja y distorsión de lente |
-| 0 | **DPI del escaneo** | Escaneos con resolución en los metadatos | Escala (se pide confirmar) |
-| 0 | **Hoja de tamaño conocido** | Foto con la hoja completa sobre fondo oscuro | Perspectiva de la hoja (no la lente) |
-| 1 | **Cuadro automático** (20 mm por defecto) | Cuadro dibujado con regla en la hoja | Escala; perspectiva solo si es estadísticamente significativa |
-| 2 | **Clic en el cuadro** | El automático dudó | Igual que el nivel 1 |
-| 3 | **4 esquinas** con lupa y ajuste subpíxel | El cuadro no se detecta | Escala y perspectiva del cuadro |
-| 4 | **2 puntos** y su distancia real | No hay cuadro | Solo escala |
+| 0 | **Marker template** (PDF from the app: Letter, A4, A3) | Whenever you can | Perspective of the whole sheet and lens distortion |
+| 0 | **Scan dpi** | Scans with the resolution in their metadata | Scale (asks for confirmation) |
+| 0 | **Sheet of known size** | Photo of the whole sheet on a dark background | Perspective of the sheet (not the lens) |
+| 1 | **Automatic square** (20 mm by default) | A square drawn with a ruler on the sheet | Scale; perspective only if it is statistically significant |
+| 2 | **Click on square** | The automatic search was unsure | Same as level 1 |
+| 3 | **4 corners** with the magnifier and subpixel snapping | The square is not detected | Scale and perspective of the square |
+| 4 | **2 points** and their real distance | No square | Scale only |
 
-- **Plantilla**: está en la carpeta `plantillas/` y también se descarga desde la app. Imprímela al **100 %** (desactiva "Ajustar a la página") y comprueba con calibre que la
-  regla impresa mide 100.0 mm. La app detecta qué plantilla es por los identificadores de los marcadores.
-- **Cuadro**: el lado se mide sobre el **eje del trazo** por defecto, lo que cancela el grosor del lápiz.
-  Si mediste otro borde con calibre, elige "borde interior" o "borde exterior".
-- **El lado del cuadro tiene que ser el real.** La app supone 20 mm; si dibujaste uno de 40 mm y no
-  cambias el campo *Lado del cuadro*, todas las piezas salen a la mitad. La app no tiene forma de
-  saberlo por sí sola.
-- **Escaneos sin DPI en el archivo** (muchas apps de escáner y WhatsApp los borran): escribe la resolución
-  del escaneo y usa *Usar dpi*. Si escaneaste la hoja completa, el ancho en píxeles dividido por el
-  ancho de la hoja en pulgadas da los dpi (Carta: 8.5 in, A4: 8.27 in).
-- **Varios cuadros, o cuadros cruzados**: el cuadro se busca por sus cuatro rectas, así que se encuentra
-  aunque otro cuadro o una línea lo atraviese. Si hay más de un cuadro plausible, la app no elige sola:
-  los marca en azul, dice cuánto difieren sus lados y te pide un clic sobre el trazo del que mide 20 mm.
-  Los lazos que forman los cuadros cruzados no aparecen como piezas.
-- **Verificación cruzada**: si además de la plantilla o el escaneo hay un cuadro dibujado, la app lo
-  mide y muestra cuánto dio (por ejemplo, 20.03 mm para un cuadro de 20).
-- **Medir** (`M`): dos clics sobre la foto y la distancia aparece en mm con su incertidumbre, para
-  compararla con tu calibre.
-- **Un cuadro pequeño fija bien la escala, pero mal la perspectiva lejos de él.** La app estima con
-  Monte Carlo cuánto ruido tiene la perspectiva calculada desde el cuadro y elige entre corregirla
-  (homografía) o ignorarla (afinidad) con un umbral ajustado en fotos sintéticas de inclinación conocida.
-  Si la foto está inclinada y las piezas quedan lejos del cuadro, lo avisa; la incertidumbre informada
-  incluye la perspectiva que el ruido no deja distinguir.
+- **Template**: it is in the `templates/` folder and can also be downloaded from the app. Print it at
+  **100 %** (turn off "Fit to page") and check with a caliper that the printed ruler measures 100.0 mm.
+  The app tells which template it is from the marker ids.
+- **Square**: by default the side is measured along the **stroke centre line**, which cancels out the
+  pencil width. If you measured another edge with a caliper, choose "the inner edge" or "the outer edge".
+- **The square side must be the real one.** The app assumes 20 mm; if you drew a 40 mm square and do not
+  change the *Square side* field, every part comes out at half size. The app has no way to know on its
+  own.
+- **Scans without dpi in the file** (many scanner apps and WhatsApp remove it): type the scan resolution
+  and use *Use dpi*. If you scanned the whole sheet, the width in pixels divided by the sheet width in
+  inches gives the dpi (Letter: 8.5 in, A4: 8.27 in).
+- **Several squares, or crossed squares**: the square is searched by its four straight lines, so it is
+  found even when another square or a line crosses it. If more than one square is plausible, the app does
+  not choose: it marks them in blue, says how much their sides differ and asks you to click the stroke of
+  the one that measures 20 mm. The loops formed by crossed squares are not listed as parts.
+- **Cross-check**: if there is a drawn square besides the template or the scan, the app measures it and
+  shows the result (for example, 20.03 mm for a 20 mm square).
+- **Measure** (`M`): two clicks on the photo and the distance appears in mm with its uncertainty, to
+  compare with your caliper.
+- **A small square fixes the scale well, but the perspective far from it poorly.** The app estimates
+  with Monte Carlo how noisy the perspective computed from the square is, and chooses between correcting
+  it (homography) or ignoring it (affine) with a threshold tuned on synthetic photos of known tilt. If
+  the photo is tilted and the parts are far from the square, it warns you; the reported uncertainty
+  includes the perspective that the noise does not let it resolve.
 
-## 5. Geometría y holgura
+## 5. Geometry and clearance
 
-| Modo | Qué exporta | Uso |
+| Mode | What it exports | Use |
 |---|---|---|
-| **Réplica** (por defecto) | Contorno de contacto y agujeros, relleno sólido | Reproducir la pieza |
-| **Pared interior** | Pared de espesor `t` hacia adentro, conserva las cotas exteriores | Réplica hueca, carcasas |
-| **Pared exterior** | Pared de espesor `t` hacia afuera, conserva las cotas interiores | Soportes, fundas, alojamientos |
-| **Trazo literal** | Eje del trazo o su borde interior / exterior, como línea | Depuración, calcos no estándar |
+| **Copy** (default) | Contact outline and holes, solid fill | Reproducing the part |
+| **Inner wall** | Wall of thickness `t` inwards, keeps the outside dimensions | Hollow copy, shells |
+| **Outer wall** | Wall of thickness `t` outwards, keeps the inside dimensions | Holders, sleeves, sockets |
+| **Literal stroke** | Stroke centre line or its inner / outer edge, as a line | Debugging, non-standard tracings |
 
-**Convención de holgura: positiva = más juego en el ensamble.**
+**Clearance convention: positive = more play in the assembly.**
 
-| Modo | Holgura positiva | Holgura negativa |
+| Mode | Positive clearance | Negative clearance |
 |---|---|---|
-| Réplica | Achica el contorno exterior **y agranda los agujeros** | Ajuste a presión |
-| Pared interior | Achica el contorno exterior (la pared conserva `t`) | — |
-| Pared exterior | **Agranda la cavidad** para que la pieza real entre (la pared conserva `t`) | — |
-| Trazo literal | No aplica | No aplica |
+| Copy | Shrinks the outer outline **and enlarges the holes** | Press fit |
+| Inner wall | Shrinks the outer outline (the wall keeps `t`) | — |
+| Outer wall | **Enlarges the cavity** so the real part fits (the wall keeps `t`) | — |
+| Literal stroke | Not applicable | Not applicable |
 
-Por defecto: 0.00 mm en réplica y +0.15 mm en pared exterior (buen punto de partida en FDM con boquilla
-de 0.4 mm). Orden de aplicación: contorno de contacto → agujeros insertados → **sesgo del lápiz** →
-**holgura** → modo. El sesgo y la holgura se informan por separado.
+Defaults: 0.00 mm in copy mode and +0.15 mm in outer-wall mode (a good start for FDM with a 0.4 mm
+nozzle). Order of application: contact outline → inserted holes → **pencil bias** → **clearance** →
+mode. Bias and clearance are reported separately.
 
-**Sesgo del lápiz**: calca una moneda o un bloque calibrado, usa *Medir con un objeto conocido*, haz clic
-dentro de su calco y escribe la medida real. La app guarda cuánto más grande (o chico) sale tu calco por
-lado y lo compensa en adelante. Se puede activar, desactivar y reiniciar. El perfil se guarda en
-`%APPDATA%\CalcoCAD\perfil_lapiz.json`.
+**Pencil bias**: trace a coin or a gauge block, use *Measure with a known object*, click inside its
+tracing and type the real size. The app stores how much bigger (or smaller) your tracing comes out per
+side and compensates from then on. It can be turned on, turned off and reset. The profile is saved in
+`%APPDATA%\CalcoCAD\pencil_profile.json` (if the `perfil_lapiz.json` of version 1.3 or earlier exists, that
+one is read).
 
-**Esquinas**: se detectan por ángulo de giro a dos escalas (un redondeo real no se confunde con una
-esquina). Las esquinas que la punta del lápiz redondea se reconstruyen intersectando los lados rectos.
-Al desplazar contornos, las uniones pueden ser afiladas (conservan vértices) o redondeadas.
+**Corners**: detected by turning angle at two scales (a real rounding is not mistaken for a corner).
+Corners that the pencil tip rounds off are rebuilt by intersecting the straight sides. When offsetting
+outlines, joins can be sharp (keep the vertices) or rounded.
 
-**Rectas, arcos y círculos exactos** (apagado por defecto): con la casilla activa, cada tramo entre
-esquinas que se desvía menos que la tolerancia se reemplaza por una recta o un arco exacto. Debajo de la
-casilla se ve cuántos tramos califican y su desviación máxima **antes** de aplicarlo.
+**Exact lines, arcs and circles** (off by default): with the box ticked, each section between corners
+that deviates less than the tolerance is replaced by an exact line or arc. Below the box you can see how
+many sections qualify and their maximum deviation **before** applying it.
 
-**Enderezado al exportar.** Cada pieza se gira alrededor de su centro; es un giro rígido, así que no
-cambia ninguna medida. Solo cambia lo que se exporta: la vista sobre la foto sigue en su posición
-original para que puedas comparar con el calco. Cómo se decide el giro, en orden:
+**Straightening on export.** Each part is rotated about its centre; it is a rigid rotation, so no
+dimension changes. Only the export changes: the view over the photo stays in its original position so
+you can compare it with the tracing. How the rotation is chosen, in order:
 
-| Forma | Criterio | Ejemplos |
+| Shape | Criterion | Examples |
 |---|---|---|
-| Con lados rectos | Se ajustan los tramos rectos (exterior **y agujeros**) y se agrupan por dirección módulo 90°. La familia con más longitud queda exactamente horizontal/vertical | Rectángulos, placas, piezas en L, triángulos (lado más largo), hexágonos, un disco con una ranura o un plano |
-| Círculo | No tiene orientación: no se gira | Arandelas, discos |
-| Curva y alargada | Eje principal de inercia horizontal o vertical | Elipses, óvalos, gotas, siluetas orgánicas |
-| "Cuadrada" sin lados rectos | La orientación con la caja de menor área | Lados abombados (squircle) |
-| Sin dirección dominante | No se gira | Manchas casi redondas |
+| With straight sides | The straight sections (outside **and holes**) are fitted and grouped by direction modulo 90°. The family with the most length becomes exactly horizontal/vertical | Rectangles, plates, L-shaped parts, triangles (longest side), hexagons, a disc with a slot or a flat |
+| Circle | Has no orientation: not rotated | Washers, discs |
+| Curved and elongated | Principal axis of inertia horizontal or vertical | Ellipses, ovals, drops, organic silhouettes |
+| "Square" without straight sides | The orientation with the smallest-area box | Bulging sides (squircle) |
+| No dominant direction | Not rotated | Nearly round blobs |
 
-- *Enderezar al exportar* aplica el giro más pequeño posible (como máximo 45°), así la pieza conserva la
-  posición en que la dibujaste: lo que estaba "de pie" sigue de pie.
-- *Lado largo horizontal* además gira 90° si la pieza queda más alta que ancha.
-- Si al enderezar dos piezas llegaran a tocarse, se reacomodan en fila con 5 mm entre ellas. El informe
-  lo avisa.
-- El informe de verificación (`informe.txt` / `informe.json`) incluye por pieza el giro, el criterio usado,
-  los lados rectos que lo decidieron y la caja exportada.
-- Precisión del giro en las pruebas: ±0.01° en figuras sintéticas con ruido y ±0.15° de punta a punta
-  sobre un escaneo a 300 dpi con piezas dibujadas giradas.
+- *Straighten on export* applies the smallest possible rotation (at most 45°), so the part keeps the
+  position you drew it in: what was "standing" stays standing.
+- *Straighten, long side horizontal* also rotates 90° if the part ends up taller than wide.
+- If two parts would touch after straightening, they are laid out in a row with 5 mm between them. The
+  report says so.
+- The check report (`report.txt` / `report.json`) includes for each part the rotation, the criterion
+  used, the straight sides that decided it and the exported box.
+- Rotation accuracy in the tests: ±0.01° on noisy synthetic shapes and ±0.15° peak to peak on a 300 dpi
+  scan with parts drawn rotated.
 
-## 6. Qué formato usar en cada programa
+## 6. Which format to use in each program
 
-| Programa | Formato | Cómo importarlo | Nota |
+| Program | Format | How to import it | Note |
 |---|---|---|---|
-| **Fusion 360** | **DXF** | *Insertar → Insertar DXF*, elige **mm** como unidad | Usuarios de Autodesk reportan que Fusion asume 96 dpi en los SVG; el DXF respeta las unidades. Si no eliges unidad, Fusion toma cm |
-| **FreeCAD** | **DXF** | *Archivo → Importar*, luego *Draft → Draft a Sketch* y *Pad* en Part Design | El importador de SVG de FreeCAD ha tenido errores de escala |
-| **OrcaSlicer** | **SVG** | Agrega el SVG como pieza (o como volumen negativo) y extrúyelo | Por lo que dice su documentación, no importa DXF |
-| Inkscape / láser | SVG | Abrir | `width`/`height` en mm y `viewBox` en mm |
+| **Fusion 360** | **DXF** | *Insert → Insert DXF*, choose **mm** as the unit | Autodesk users report that Fusion assumes 96 dpi for SVG; DXF keeps the units. If you choose no unit, Fusion takes cm |
+| **FreeCAD** | **DXF** | *File → Import*, then *Draft → Draft to Sketch* and *Pad* in Part Design | FreeCAD's SVG importer has had scale bugs |
+| **OrcaSlicer** | **SVG** | Add the SVG as a part (or as a negative volume) and extrude it | According to its documentation, it does not import DXF |
+| Inkscape / laser | SVG | Open | `width`/`height` in mm and `viewBox` in mm |
 
-**Importante:** la importación en OrcaSlicer, Fusion 360 y FreeCAD no está automatizada en las pruebas.
-Esta tabla sale de la documentación de cada programa y de foros de usuarios, y los archivos se validan
-con `ezdxf` y con un lector de XML. Para confirmarlo en tu equipo hay un archivo de prueba en
-`ejemplos/prueba_importacion/`: un **cuadrado de 50 mm con un agujero de 10 mm**. Impórtalo y mide.
+**Important:** importing into OrcaSlicer, Fusion 360 and FreeCAD is not automated in the tests. This
+table comes from each program's documentation and user forums, and the files are validated with `ezdxf`
+and an XML parser. To confirm it on your machine there is a test file in `examples/import_test/`: a
+**50 mm square with a 10 mm hole**. Import it and measure.
 
-Detalles de los archivos:
+File details:
 
-- **SVG**: `width="…mm" height="…mm" viewBox="0 0 … …"` (1 unidad = 1 mm), origen arriba a la izquierda y
-  eje Y hacia abajo, una `<path>` cerrada por pieza con `id`, `fill-rule="evenodd"` y sin trazo. Curvas
-  como Bézier cúbicas (tolerancia ≤ 0.05 mm) o arcos exactos.
-- **DXF**: R2010, `$INSUNITS = 4` (mm), una capa por pieza, origen abajo a la izquierda con Y hacia
-  arriba (el dibujo no queda espejado). Por defecto *LWPOLYLINE* cerrada: rectas y arcos exactos
-  (`bulge`), Bézier aplanadas a 0.005 mm. Opción *splines*: LINE / ARC / SPLINE con extremos coincidentes.
+- **SVG**: `width="…mm" height="…mm" viewBox="0 0 … …"` (1 unit = 1 mm), origin at the top left with Y
+  pointing down, one closed `<path>` per part with an `id` (`part_1`…), `fill-rule="evenodd"` and no
+  stroke. Curves as cubic Béziers (tolerance ≤ 0.05 mm) or exact arcs.
+- **DXF**: R2010, `$INSUNITS = 4` (mm), one layer per part (`PART_1`…), origin at the bottom left with Y
+  pointing up (the drawing is not mirrored). By default a closed *LWPOLYLINE*: exact lines and arcs
+  (`bulge`), Béziers flattened to 0.005 mm. *Splines* option: LINE / ARC / SPLINE with matching ends.
 
-## 7. Precisión
+## 7. Accuracy
 
-### Lo que mide el software (imágenes sintéticas con verdad terreno)
+### What the software measures (synthetic images with ground truth)
 
-Pruebas con 160 piezas sintéticas en escaneos: escuadra con muesca, filete y agujero cuadrado; curva libre
-con agujero; cuadrilátero con esquina de 40°; arandela. Trazos de grosor irregular de 0.3 a 1.0 mm, hasta 3
-levantadas de lápiz por pieza (huecos completos y parciales), ruido, textura de papel e iluminación
-desigual. "Desviación" es la distancia máxima entre el contorno exportado y el real, en ambos sentidos.
+Tests with 160 synthetic parts in scans: a square with a notch, fillet and square hole; a free curve with
+a hole; a quadrilateral with a 40° corner; a washer. Strokes of irregular width from 0.3 to 1.0 mm, up to
+3 pencil lifts per part (full and partial gaps), noise, paper texture and uneven lighting. "Deviation" is
+the maximum distance between the exported outline and the real one, both ways.
 
-| Captura | Desviación típica (mediana) | p95 | Máxima | Objetivo |
+| Capture | Typical deviation (median) | p95 | Maximum | Target |
 |---|---|---|---|---|
-| Escaneo 300 dpi, trazo 0.45–0.65 mm | 0.050 mm | 0.08 mm | 0.10 mm | ≤ 0.15 mm ✓ |
-| Escaneo 300 dpi, trazo fino 0.3–0.4 mm | 0.051 mm | 0.07 mm | 0.09 mm | ≤ 0.15 mm ✓ |
-| Escaneo 300 dpi, trazo grueso 0.8–1.0 mm | 0.046 mm | 0.08 mm | 0.09 mm | ≤ 0.15 mm ✓ |
-| Escaneo 600 dpi | 0.023 mm | 0.04 mm | 0.04 mm | — |
-| Escaneo 200 dpi | 0.073 mm | 0.10 mm | 0.42 mm (1 de 32) | — |
-| Foto de celular con plantilla (perspectiva + distorsión de lente) | — | — | 0.08 mm | ≤ 0.3 mm ✓ |
-| Foto difícil: papel con textura fuerte, sombra de borde nítido, tachaduras, cuadros cruzados (cuadro elegido con clic) | — | — | 0.13 mm | — |
+| 300 dpi scan, stroke 0.45–0.65 mm | 0.050 mm | 0.08 mm | 0.10 mm | ≤ 0.15 mm ✓ |
+| 300 dpi scan, thin stroke 0.3–0.4 mm | 0.051 mm | 0.07 mm | 0.09 mm | ≤ 0.15 mm ✓ |
+| 300 dpi scan, thick stroke 0.8–1.0 mm | 0.046 mm | 0.08 mm | 0.09 mm | ≤ 0.15 mm ✓ |
+| 600 dpi scan | 0.023 mm | 0.04 mm | 0.04 mm | — |
+| 200 dpi scan | 0.073 mm | 0.10 mm | 0.42 mm (1 of 32) | — |
+| Phone photo with template (perspective + lens distortion) | — | — | 0.08 mm | ≤ 0.3 mm ✓ |
+| Hard photo: strongly textured paper, sharp-edged shadow, crossings-out, crossed squares (square chosen by click) | — | — | 0.13 mm | — |
 
-| Escala | Error medido | Criterio |
+| Scale | Measured error | Criterion |
 |---|---|---|
-| Escaneo con DPI | < 0.1 % | < 0.5 % ✓ |
-| Foto con marcadores (inclinada, con distorsión de lente) | ≤ 0.03 % | < 0.5 % ✓ |
-| Foto con cuadro de 20 mm, de frente | 0.17 % (informada: ±0.8 mm en 100 mm) | — |
-| Foto con cuadro de 20 mm, inclinada | 0.25–1.0 % (informada: ±1.1 mm en 100 mm) | — |
-| Foto difícil (la de arriba), cuadro elegido con clic | 0.20 % (informada: ±0.7 mm en 100 mm) | — |
+| Scan with dpi | < 0.1 % | < 0.5 % ✓ |
+| Photo with markers (tilted, with lens distortion) | ≤ 0.03 % | < 0.5 % ✓ |
+| Photo with a 20 mm square, straight on | 0.17 % (reported: ±0.8 mm over 100 mm) | — |
+| Photo with a 20 mm square, tilted | 0.25–1.0 % (reported: ±1.1 mm over 100 mm) | — |
+| Hard photo (above), square chosen by click | 0.20 % (reported: ±0.7 mm over 100 mm) | — |
 
-Tiempos en el equipo de prueba (2 núcleos virtuales, foto de 12 MP): abrir y calibrar ≈ 1–2.5 s; mover
-holgura, suavizado o modo ≈ 15–65 ms; sensibilidad y unión de huecos ≈ 120–170 ms; recálculo en
-resolución completa al soltar el control ≈ 2.5 s (en segundo plano). En un PC de escritorio debería ser
-más rápido.
+Times on the test machine (2 virtual cores, 12 MP photo): open and calibrate ≈ 1–2.5 s; moving
+clearance, smoothing or mode ≈ 15–65 ms; sensitivity and gap joining ≈ 120–170 ms; full-resolution
+recompute when the control is released ≈ 2.5 s (in the background). A desktop PC should be faster.
 
-Con fotos reales (papel con textura fuerte, tachaduras, cuadros cruzados, escaneos de 700+ dpi con trazos
-de intensidad distinta) las piezas salen cerradas y los cuadros quedan fuera de la lista de piezas. Ahí no
-hay verdad terreno: la medida hay que confirmarla con calibre.
+With real photos (strongly textured paper, crossings-out, crossed squares, 700+ dpi scans with strokes of
+different intensity) the parts come out closed and the squares stay out of the parts list. There is no
+ground truth there: confirm the size with a caliper.
 
-### Lo que agrega el calco a mano
+### What hand tracing adds
 
-Las cifras anteriores miden el software. El resultado real suma:
+The figures above measure the software. The real result adds:
 
-- **Error del calco: típicamente 0.2–0.5 mm** (inclinación y desgaste de la punta, papel que se mueve).
-  El perfil de sesgo del lápiz compensa la parte sistemática.
-- **Chaflanes y bordes redondeados**: el lápiz sigue la silueta más ancha, no el borde de la base.
-- **Detalles cóncavos más estrechos que la punta** (ranuras de menos de ~0.5 mm) no se pueden calcar.
-- **Fotos sin marcadores**: con solo el cuadro de 20 mm, el error de escala puede llegar al 0.5–2 % si la
-  foto está inclinada y las piezas están lejos del cuadro. La app lo estima y lo avisa.
-- **Hoja de tamaño conocido**: el papel tiene una tolerancia de corte de 1–2 mm (≈ 0.5–1 %) y este nivel
-  no corrige la distorsión de lente.
+- **Tracing error: typically 0.2–0.5 mm** (tilt and wear of the tip, paper moving). The pencil bias
+  profile compensates the systematic part.
+- **Chamfers and rounded edges**: the pencil follows the widest silhouette, not the edge of the base.
+- **Concave details narrower than the tip** (slots under ~0.5 mm) cannot be traced.
+- **Photos without markers**: with only the 20 mm square, the scale error can reach 0.5–2 % if the photo
+  is tilted and the parts are far from the square. The app estimates it and warns you.
+- **Sheet of known size**: paper has a cutting tolerance of 1–2 mm (≈ 0.5–1 %) and this level does not
+  correct lens distortion.
 
-## 8. Tecnologías elegidas
+## 8. Technology choices
 
-| Decisión | Elegida | Por qué | Descartada |
+| Decision | Chosen | Why | Discarded |
 |---|---|---|---|
-| Base y arranque | Python 3.12 + **uv** | Un comando instala Python y todo; ecosistema de geometría y visión maduro | Node + OpenCV.js: geometría (offsets, booleanas, DXF) mucho más débil |
-| Servidor | **FastAPI** + Uvicorn, solo 127.0.0.1 | Ligero, API clara | Flask: sin validación ni asincronía nativa |
-| Interfaz | **HTML + Canvas + JS sin compilación** | La lupa, el zoom y el snap corren en el navegador: fluidos | NiceGUI / Streamlit / Gradio: cada movimiento del ratón pasa por el servidor; PySide6: pesado y no es web |
-| Imagen | Pillow + **pillow-heif**, OpenCV | EXIF, HEIC de iPhone, DPI | imageio: no lee HEIC sin extras |
-| Iluminación | Cierre morfológico en escala reducida, combinado (mínimo) con un cierre a resolución completa del tamaño del trazo | Aplana sombras suaves y conserva exactos los bordes de sombras duras y manchas, sin halos | CLAHE: amplifica la textura del papel |
-| Ruido del papel | Desviación robusta (MAD) sin zonas planas + mapa local que excluye los trazos | El umbral se adapta a papel con textura y a zonas en sombra | Umbral global fijo: falla con papel texturado |
-| Segmentación | **Histéresis** sobre oscuridad normalizada | Conserva trazos tenues unidos a trazos fuertes | Otsu global: falla con sombras; redes neuronales: pesadas y sin datos para entrenar |
-| Grosor | Transformada de distancia sobre el esqueleto, a resolución completa en tramos de trazo | Se adapta a cada lápiz | Grosor fijo |
-| Grano del grafito a alta resolución | Suavizado proporcional al grosor antes de segmentar + cierre morfológico solo alrededor de los contornos que ya encontró la vista previa | La vista previa y el resultado final coinciden; los bordes no se mueven | Reducir siempre la imagen: pierde precisión en escaneos buenos |
-| Huecos del lápiz | Pareo de extremos del esqueleto (distancia, dirección y esquinas) + relleno convexo + reinterpolación Hermite o reconstrucción de esquina | El contorno cruza el hueco como lo haría el trazo | Cierre morfológico global: redondea las esquinas de las piezas |
-| Regla de contacto | Etiquetado de regiones **sin tinta** y su jerarquía | Una sola operación da el borde de contacto de exteriores y agujeros | Seguir el borde del trazo y decidir el lado: frágil |
-| Subpíxel | Cruce de media altura del perfil de oscuridad, desde la región hacia la tinta | Independiente del deslizador de sensibilidad | Borde binario: ±0.5 px |
-| Curvas | Suavizado por longitud de arco en mm + esquinas a dos escalas + Bézier de Schneider | Esquinas vivas, tolerancia en mm | Potrace: trabaja sobre el borde pixelado y sus esquinas no son en mm |
-| Offsets y holgura | **Shapely 2** (GEOS) | Uniones a inglete o redondeadas, validación | pyclipper: sin predicados para la jerarquía |
-| Marcadores | **AprilTag 36h11** con el detector de OpenCV + refinamiento propio por rectas de borde | Sin dependencia extra; 587 códigos con distancia de Hamming 11 | pupil-apriltags (dependencia extra); ChArUco (exige tablero lleno, ocupa el centro) |
-| Cuadro de referencia | Rectas del esqueleto (Hough) agrupadas en cuadros + perfiles transversales subpíxel en cada lado | Funciona con cuadros cruzados o atravesados por otra línea | Solo regiones interiores: fallaban con cuadros superpuestos (queda como respaldo) |
-| Lente | Distorsión radial k1 (y k2) elegida por **BIC** | No agrega parámetros que los datos no justifican | Calibración de cámara completa: imposible con una foto |
-| Incertidumbre | **Monte Carlo** con el residuo observado | Honesta incluso al extrapolar la perspectiva | Fórmulas lineales: subestiman fuera del cuadro |
-| PDF | fpdf2 | Vectorial, mm exactos, ligero | reportlab: más pesado |
-| DXF | **ezdxf** | Unidades, capas, bulges y splines bien soportados | Escritura manual: fácil equivocarse |
+| Base and startup | Python 3.12 + **uv** | One command installs Python and everything; mature geometry and vision ecosystem | Node + OpenCV.js: much weaker geometry (offsets, booleans, DXF) |
+| Server | **FastAPI** + Uvicorn, 127.0.0.1 only | Light, clear API | Flask: no native validation or async |
+| Interface | **HTML + Canvas + JS with no build step** | The magnifier, zoom and snapping run in the browser: smooth | NiceGUI / Streamlit / Gradio: every mouse move goes through the server; PySide6: heavy and not web |
+| Translations | **Flat JSON catalogs** + `t()` with English fallback; backend messages stored as key + parameters | A new language is one file; switching language recomputes nothing | gettext/Babel: compiled `.mo` files and extra tooling for a small catalog |
+| Image | Pillow + **pillow-heif**, OpenCV | EXIF, iPhone HEIC, dpi | imageio: does not read HEIC without extras |
+| Lighting | Morphological closing at reduced scale, combined (minimum) with a full-resolution closing the size of the stroke | Flattens soft shadows and keeps the edges of hard shadows and stains exact, without halos | CLAHE: amplifies paper texture |
+| Paper noise | Robust deviation (MAD) without flat areas + local map that excludes the strokes | The threshold adapts to textured paper and shaded areas | Fixed global threshold: fails on textured paper |
+| Segmentation | **Hysteresis** on normalised darkness | Keeps faint strokes connected to strong ones | Global Otsu: fails with shadows; neural networks: heavy and no training data |
+| Stroke width | Distance transform on the skeleton, at full resolution on stroke crops | Adapts to each pencil | Fixed width |
+| Graphite grain at high resolution | Smoothing proportional to the stroke width before segmenting + morphological closing only around the outlines the preview already found | Preview and final result match; edges do not move | Always downscaling: loses accuracy on good scans |
+| Pencil gaps | Pairing of skeleton endpoints (distance, direction and corners) + convex fill + Hermite reinterpolation or corner rebuild | The outline crosses the gap as the stroke would | Global morphological closing: rounds the parts' corners |
+| Contact rule | Labelling of **ink-free** regions and their hierarchy | One operation gives the contact edge of outsides and holes | Following the stroke edge and deciding the side: fragile |
+| Subpixel | Half-height crossing of the darkness profile, from the region towards the ink | Independent of the sensitivity slider | Binary edge: ±0.5 px |
+| Curves | Arc-length smoothing in mm + two-scale corners + Schneider Béziers | Sharp corners, tolerance in mm | Potrace: works on the pixelated edge and its corners are not in mm |
+| Offsets and clearance | **Shapely 2** (GEOS) | Mitre or round joins, validation | pyclipper: no predicates for the hierarchy |
+| Markers | **AprilTag 36h11** with OpenCV's detector + our own refinement by edge lines | No extra dependency; 587 codes with Hamming distance 11 | pupil-apriltags (extra dependency); ChArUco (needs a full board, takes the centre) |
+| Reference square | Skeleton lines (Hough) grouped into squares + subpixel cross profiles on each side | Works with squares that are crossed or cut by another line | Inner regions only: failed with overlapping squares (kept as a fallback) |
+| Lens | Radial distortion k1 (and k2) chosen by **BIC** | Adds no parameters the data does not justify | Full camera calibration: impossible from one photo |
+| Uncertainty | **Monte Carlo** with the observed residual | Honest even when extrapolating the perspective | Linear formulas: underestimate outside the square |
+| PDF | fpdf2 | Vector, exact mm, light | reportlab: heavier |
+| DXF | **ezdxf** | Units, layers, bulges and splines well supported | Writing it by hand: easy to get wrong |
 
-## 9. Arquitectura
+## 9. Architecture
 
-1. `iniciar.bat` instala lo necesario la primera vez, levanta el servidor y abre el navegador.
-2. `server.py` (FastAPI) mantiene las sesiones en memoria; las imágenes no salen del PC.
-3. `pipeline.py`: etapas con caché: normalización → segmentación → unión de huecos → topología →
-   contorno de contacto → geometría en mm.
-4. Mover un control recalcula solo desde su etapa, sobre una vista previa de ≈ 1300 px.
-5. Al soltar el control se recalcula a resolución completa en segundo plano; exportar siempre usa la
-   resolución completa.
-6. `calib/`: niveles 0–4 en cascada; todos producen el mismo objeto (px → mm con homografía y distorsión,
-   incertidumbre, avisos).
-7. La geometría trabaja en mm con Shapely; el píxel solo existe hasta la calibración.
-8. `static/`: un canvas por visor (foto y máscara) con la misma vista, más la lupa superpuesta.
-9. `export.py` y `report.py` están desacoplados del pipeline; `straighten.py` gira las piezas justo antes de exportar.
-10. `synth.py` genera calcos sintéticos con verdad terreno; `tests/` valida cada etapa.
+1. `start.bat` installs what is needed the first time, starts the server and opens the browser.
+2. `server.py` (FastAPI) keeps the sessions in memory; images never leave the PC.
+3. `pipeline.py`: cached stages: normalisation → segmentation → gap joining → topology → contact
+   outline → geometry in mm.
+4. Moving a control recomputes only from its stage, on a preview of ≈ 1300 px.
+5. When the control is released, a full-resolution recompute runs in the background; export always uses
+   full resolution.
+6. `calib/`: levels 0–4 in a cascade; all of them produce the same object (px → mm with homography and
+   distortion, uncertainty, warnings).
+7. Geometry works in mm with Shapely; the pixel only exists up to calibration.
+8. `static/`: one canvas per view (photo and mask) with the same viewport, plus the overlaid magnifier.
+9. `export.py` and `report.py` are decoupled from the pipeline; `straighten.py` rotates the parts right
+   before export.
+10. `i18n.py`: messages travel as a key plus parameters and are translated when the state is serialized,
+    in the language of each request (`?lang=` or `Accept-Language`).
+11. `synth.py` generates synthetic tracings with ground truth; `tests/` checks every stage.
 
 ```
 src/calco/
-  imaging.py      carga, EXIF, HEIC, DPI
-  normalize.py    fondo, oscuridad, normalización local
-  segment.py      histéresis, grosor, unión de huecos
-  topology.py     lazos, profundidad, regla de contacto, roles
-  curves.py       subpíxel, reinterpolación de huecos, esquinas, Bézier, snap geométrico
-  geometry.py     modos, holgura, sesgo, agujeros insertados
-  straighten.py   enderezado automático al exportar
-  calib/          core, markers (plantilla), template (PDF), paper (hoja), square (niveles 1-3, snap),
-                  quadfind (cuadros por rectas), auto
-  pipeline.py     sesión y caché
-  export.py       SVG y DXF
-  report.py       informe de verificación
-  profile.py      perfil de sesgo del lápiz
-  server.py       API local
-  static/         interfaz
-  synth.py        generador sintético (python -m calco.synth --salida carpeta)
+  imaging.py      loading, EXIF, HEIC, dpi
+  normalize.py    background, darkness, local normalisation
+  segment.py      hysteresis, stroke width, gap joining
+  topology.py     loops, depth, contact rule, roles
+  curves.py       subpixel, gap reinterpolation, corners, Bézier, geometric snapping
+  geometry.py     modes, clearance, bias, inserted holes
+  straighten.py   automatic straightening on export
+  calib/          core, markers (template), template (PDF), paper (sheet), square (levels 1-3, snapping),
+                  quadfind (squares from lines), auto
+  pipeline.py     session and cache
+  export.py       SVG and DXF
+  report.py       check report
+  profile.py      pencil bias profile
+  server.py       local API
+  i18n.py         translations: t(), messages as key + parameters, language of each request
+  locales/        one JSON per language (en.json, es.json)
+  static/         interface
+  synth.py        synthetic generator (python -m calco.synth --output folder)
 ```
 
-## 10. Pruebas
+## 10. Tests
 
 ```
 uv run pytest
 ```
 
-78 pruebas, agrupadas por etapas: núcleo y exportación, plantilla y nivel 0, niveles 1
-a 3 con snap, modos y holgura, la API, y los casos de fotos reales que fallaron en la versión 1.0
-(`tests/test_real_cases.py`), más el enderezado al exportar (`tests/test_straighten.py`) y varios
-objetos con trazos de intensidad distinta, grafito poroso a 600 dpi y contornos abiertos cerrados con un
-clic (`tests/test_varios_objetos.py`, que usa también las fotos reales de `ejemplos/reales/`). Cubren los objetivos de precisión: desviación ≤ 0.15 mm a
-300 dpi y ≤ 0.3 mm en fotos con plantilla, error de escala < 0.5 %, el cuadro y los marcadores y el texto
-nunca como piezas, dirección de la holgura en exteriores y agujeros, contornos abiertos siempre avisados,
-y tiempo de respuesta de los deslizadores. El umbral de tiempo de la prueba es 300 ms para no fallar en
-equipos lentos; los tiempos medidos están en la sección 7.
+92 tests, grouped by stage: core and export, template and level 0, levels 1 to 3 with snapping, modes
+and clearance, the API, and the real-photo cases that failed in version 1.0 (`tests/test_real_cases.py`),
+plus straightening on export (`tests/test_straighten.py`) and several objects with strokes of different
+intensity, porous graphite at 600 dpi and open outlines closed with a click
+(`tests/test_multiple_objects.py`, which also uses the real photos in `examples/reales/`). They cover the
+accuracy targets: deviation ≤ 0.15 mm at 300 dpi and ≤ 0.3 mm on photos with the template, scale error
+< 0.5 %, the square, markers and text never as parts, clearance direction on outsides and holes, open
+outlines always flagged, slider response time, and the translations (`tests/test_i18n.py`: same keys and
+parameters in every language, no unmarked text in the interface, no used key missing). The time threshold
+in the test is 300 ms so it does not fail on slow machines; the measured times are in section 7.
 
-Para regenerar los ejemplos (con su verdad terreno en SVG): `uv run python -m calco.synth --salida ejemplos`.
+To regenerate the samples (with their ground truth in SVG): `uv run python -m calco.synth --output examples`.
 
-## 11. Decisiones de diseño
+## 11. Design decisions
 
-- **Hoja de tamaño conocido después del cuadro dibujado.** Si hay un cuadro dibujado y no elegiste un
-  tamaño de hoja, la cascada prefiere el cuadro: la hoja supone un tamaño de papel (Carta por defecto, la
-  proporción aparente no lo distingue bien por la perspectiva) y el cuadro es una referencia física
-  explícita. Al elegir el tamaño en el panel, la hoja se usa.
-- **Perspectiva en los niveles 1 y 2**: se usa la homografía completa solo si es significativa respecto
-  al ruido; si no, una afinidad (más estable). En el nivel 3 se aplica igual criterio y se informa la
-  ortogonalidad tras rectificar.
-- **Vista previa de ≈ 1300 px** en lugar de un tamaño fijo mayor, para cumplir los tiempos de respuesta.
-- **Lupa**: siempre circular, de 230 px, ampliación 6×–10× (8× por defecto) sobre la imagen completa.
-- **Verificación en OrcaSlicer, Fusion 360 y FreeCAD**: documentada pero no ejecutada (ver sección 6).
+- **Sheet of known size after the drawn square.** If there is a drawn square and you did not choose a
+  sheet size, the cascade prefers the square: the sheet assumes a paper size (Letter by default; the
+  apparent proportion does not tell them apart well because of perspective) and the square is an
+  explicit physical reference. When you choose the size in the panel, the sheet is used.
+- **Perspective at levels 1 and 2**: the full homography is used only if it is significant compared with
+  the noise; otherwise an affine transform (more stable). Level 3 uses the same criterion and reports the
+  orthogonality after rectification.
+- **Preview of ≈ 1300 px** instead of a larger fixed size, to meet the response times.
+- **Magnifier**: always circular, 230 px, 6×–10× zoom (8× by default) over the full image.
+- **Checking in OrcaSlicer, Fusion 360 and FreeCAD**: documented but not run (see section 6).
+- **Fixed names in exported files**: part ids, layer names and the SVG/DXF metadata are English in every
+  language, so a file does not change with the interface language.
 
-## 12. Limitaciones conocidas
+## 12. Adding a language
 
-- **Pocas fotos reales probadas** (las de `ejemplos/reales/` más las sintéticas). El grafito real (brillo, papel arrugado) puede
-  requerir ajustar la sensibilidad. Si algo falla con tus fotos, el informe de verificación ayuda a ver
-  por qué.
-- **Tachaduras o sombras encima del trazo**: si una zona oscura tapa parte del contorno, ese tramo no
-  existe en la foto y la pieza queda abierta (se avisa en rojo para unirla).
-- **Brillo especular del grafito**: se atenúa con la normalización, pero un brillo fuerte puede abrir
-  huecos. Escáner o luz difusa lo evitan.
-- **Tiempo de respuesta**: holgura, suavizado y modo cumplen < 150 ms; sensibilidad y unión de huecos
-  quedaron en 120–170 ms en el equipo de prueba (al límite del objetivo de 150 ms).
-- **Escaneo a 200 dpi**: en 1 de 32 piezas un hueco del lápiz justo en una esquina cóncava dejó 0.42 mm
-  de desviación local. A 300 dpi o más no se observó.
-- **Huecos en esquinas**: se reconstruye la esquina si ambos lados son rectos; en curvas se interpola
-  suave. Una esquina entre curvas dentro de un hueco puede salir redondeada.
-- **Papel cuadriculado**: las celdas se reconocen y se descartan, pero si la cuadrícula es oscura corta
-  los trazos. Usa *Ignorar tinta de color* (no sirve con bolígrafo azul) o papel liso.
-- **Trazos que se tocan**: si el trazo de un agujero toca el exterior, la zona de contacto es ambigua y
-  se avisa.
-- **Distorsión de lente sin plantilla**: los niveles de cuadro, hoja y 2 puntos no la corrigen.
-- **Filtros de "documento" o alto contraste** (apps de escáner del celular): convierten los trazos suaves
-  en puntos sueltos o los borran. Lo borrado no se puede recuperar: la app lo cierra con una recta
-  (ámbar). Escanea en escala de grises o color, sin filtro.
-- **Escaneos muy grandes** (≈50 MP, 700+ dpi): el cálculo a resolución completa tarda decenas de segundos
-  en un equipo modesto. 600 dpi bastan de sobra.
+Translations live in `src/calco/locales/`, one JSON file per language (`en.json`, `es.json`). Each file is
+a flat dictionary from dotted keys (`ui.cal.heading`, `calib.square.not_found`…) to texts with
+`{parameters}`, plus a `_meta` entry with the language name.
+
+1. Copy `en.json` to `<code>.json` (`fr.json`, `pt.json`…).
+2. Change `_meta.name` (English name) and `_meta.native_name` (the one shown in the selector) and
+   translate the values. Do not touch the keys or the `{parameters}`. Keys ending in `.one` / `.other`
+   are the singular (used when the number is 1) and the plural. A language with more plural forms
+   (Russian, Arabic…) would need a small change in `i18n.py` and `app.js`.
+3. Restart the app and run `uv run pytest -q tests/test_i18n.py`.
+
+No code change is needed: the server lists the files in the folder (`GET /api/i18n`). A missing key is
+shown in English. Numbers keep the decimal point in every language, so they can be copied into a CAD
+program. The template PDF uses Latin-1 fonts: if the language has other characters, the PDF comes out in
+English.
+
+## 13. Known limitations
+
+- **Few real photos tested** (the ones in `examples/reales/` plus the synthetic ones). Real graphite
+  (shine, wrinkled paper) may need the sensitivity adjusted. If something fails with your photos, the
+  check report helps to see why.
+- **Crossings-out or shadows on top of the stroke**: if a dark area covers part of the outline, that
+  section does not exist in the photo and the part stays open (flagged in red so you can join it).
+- **Specular shine of the graphite**: normalisation reduces it, but strong shine can open gaps. A scanner
+  or diffuse light avoids it.
+- **Response time**: clearance, smoothing and mode stay under 150 ms; sensitivity and gap joining came out
+  at 120–170 ms on the test machine (at the edge of the 150 ms target).
+- **200 dpi scan**: in 1 of 32 parts a pencil gap right on a concave corner left 0.42 mm of local
+  deviation. It was not seen at 300 dpi or more.
+- **Gaps at corners**: the corner is rebuilt if both sides are straight; on curves it is interpolated
+  smoothly. A corner between curves inside a gap may come out rounded.
+- **Squared paper**: the cells are recognised and discarded, but a dark grid cuts the strokes. Use
+  *Ignore coloured ink* (it does not work with blue ballpoint) or plain paper.
+- **Strokes that touch**: if a hole's stroke touches the outside one, the contact area is ambiguous and
+  you are warned.
+- **Lens distortion without the template**: the square, sheet and 2-point levels do not correct it.
+- **"Document" or high-contrast filters** (phone scanner apps): they turn soft strokes into loose dots
+  or erase them. What was erased cannot be recovered: the app closes it with a straight line (amber).
+  Scan in grayscale or colour, without filters.
+- **Very large scans** (≈50 MP, 700+ dpi): the full-resolution computation takes tens of seconds on a
+  modest machine. 600 dpi is more than enough.

@@ -5,7 +5,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from calco import imaging, synth  # noqa: E402
+from calco import i18n, imaging, synth  # noqa: E402
+
+# A translation key missing in English is a bug: fail the test instead of showing the bare key.
+i18n.STRICT = True
 
 
 @pytest.fixture(scope="session")
@@ -24,7 +27,7 @@ def scan200():
 
 @pytest.fixture(scope="session")
 def photo_markers():
-    sc = synth.template_scene("carta", square=True)
+    sc = synth.template_scene("letter", square=True)
     rgb, info = synth.photo(sc, size=(2448, 3264), tilt=0.07, rot_deg=3, fill=0.86, k1=-0.05, paper_density=16.0)
     return sc, imaging.from_array(rgb), info
 
@@ -48,7 +51,7 @@ def scan_square():
 
 @pytest.fixture(scope="session")
 def hard_photo():
-    """Réplica de una foto real difícil: textura fuerte, tachaduras planas, sombra de borde nítido y dos
-    cuadros de referencia superpuestos; la hoja no entra completa."""
+    """Replica of a hard real photo: strong texture, flat scribbles, a sharp-edged shadow and two
+    overlapping reference squares; the sheet does not fit completely."""
     sc, rgb, info = synth.hard_case()
     return sc, imaging.from_array(rgb), info

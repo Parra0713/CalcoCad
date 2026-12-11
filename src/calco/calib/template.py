@@ -1,11 +1,11 @@
-"""Plantilla imprimible con marcadores AprilTag 36h11 (Nivel 0).
+"""Printable template with AprilTag 36h11 markers (Level 0).
 
-Disposición (mm, origen arriba a la izquierda, Y hacia abajo):
-- Marcadores de 14 mm (8 celdas de 1.75 mm con el borde negro) alrededor del borde, a 10 mm del
-  canto del papel. El centro queda libre para calcar.
-- Franja de información abajo: regla de 100 mm, cuadros de verificación de 10 y 20 mm y texto.
-- Zona de trabajo: rectángulo interior. Todo lo que quede fuera de ella se ignora como pieza.
-Cada tamaño de papel usa un rango propio de identificadores, así la detección sabe qué plantilla es.
+Layout (mm, origin top left, Y pointing down):
+- 14 mm markers (8 cells of 1.75 mm including the black border) around the edge, 10 mm from the
+  edge of the paper. The centre is free for tracing.
+- Information strip at the bottom: 100 mm ruler, 10 and 20 mm check squares and text.
+- Work area: the inner rectangle. Anything outside it is ignored as a part.
+Each paper size uses its own range of ids, so detection knows which template it is.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 PAPERS = {
-    "carta": ("Carta", 215.9, 279.4, 0),
+    "letter": ("Carta", 215.9, 279.4, 0),
     "a4": ("A4", 210.0, 297.0, 100),
     "a3": ("A3", 297.0, 420.0, 200),
 }
@@ -34,7 +34,7 @@ def _dictionary():
 
 
 def marker_cells(marker_id: int) -> np.ndarray:
-    """Matriz 8×8 (con borde) de celdas: True = negro."""
+    """8×8 matrix of cells (with border): True = black."""
     img = cv2.aruco.generateImageMarker(_dictionary(), int(marker_id), 8, borderBits=1)
     return img < 128
 
@@ -46,11 +46,11 @@ class TemplateLayout:
     W: float
     H: float
     first_id: int
-    markers: dict = field(default_factory=dict)  # id → (x, y) esquina superior izquierda en mm
+    markers: dict = field(default_factory=dict)  # id → (x, y) top left corner in mm
     work_zone: tuple = (0, 0, 0, 0)  # x0, y0, x1, y1
     info_zone: tuple = (0, 0, 0, 0)
-    squares: list = field(default_factory=list)  # (x_centro, y_centro, lado) medidos en el eje
-    ruler: tuple = (0, 0, 100)  # x0, y, largo
+    squares: list = field(default_factory=list)  # (x_centre, y_centre, side) measured on the centre line
+    ruler: tuple = (0, 0, 100)  # x0, y, length
 
     def marker_corners_mm(self, mid: int) -> np.ndarray:
         x, y = self.markers[mid]
@@ -61,9 +61,9 @@ class TemplateLayout:
         x0, y0, x1, y1 = self.work_zone
         return np.array([[x0 + inset, y0 + inset], [x1 - inset, y0 + inset], [x1 - inset, y1 - inset], [x0 + inset, y1 - inset]], float)
 
-    # ------------------------------------------------------------------ dibujo
+    # ------------------------------------------------------------------ drawing
     def _black_rects(self):
-        """Rectángulos negros (x, y, w, h) en mm: marcadores fusionados por filas."""
+        """Black rectangles (x, y, w, h) in mm: markers merged by rows."""
         rects = []
         c = MARKER / 8.0
         for mid, (x, y) in self.markers.items():
@@ -82,7 +82,7 @@ class TemplateLayout:
         return rects
 
     def _line_rects(self):
-        """Líneas finas (regla y cuadros) como rectángulos (x, y, w, h)."""
+        """Thin lines (ruler and squares) as rectangles (x, y, w, h)."""
         lw = 0.3
         out = []
         for cx, cy, side in self.squares:
@@ -97,14 +97,26 @@ class TemplateLayout:
         return out
 
     def rasterize(self, mask: np.ndarray, px_per_mm: float) -> None:
-        """Dibuja la plantilla en una máscara (255 = negro) a `px_per_mm` (bordes de píxel en enteros)."""
+        """Draw the template on a mask (255 = black) at `px_per_mm` (pixel edges on integers)."""
         SH = 8
         for x, y, w, h in self._black_rects() + self._line_rects():
             pts = np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]) * px_per_mm - 0.5
             cv2.fillPoly(mask, [np.round(pts * (1 << SH)).astype(np.int32)], 255, lineType=cv2.LINE_8, shift=SH)
 
-    def to_pdf(self) -> bytes:
+    def to_pdf(self, lang: str = "en") -> bytes:
         from fpdf import FPDF
+
+        from .. import i18n
+        from .paper import label as paper_label
+
+        def tr(key, **params):
+            # The PDF uses fpdf's core fonts (Latin-1 only): a translation they cannot print falls back to English.
+            text = i18n.t(key, lang, **params)
+            try:
+                text.encode("latin-1")
+            except UnicodeEncodeError:
+                text = i18n.t(key, i18n.DEFAULT, **params)
+            return text
 
         pdf = FPDF(orientation="P", unit="mm", format=(self.W, self.H))
         pdf.set_auto_page_break(False)
@@ -112,27 +124,26 @@ class TemplateLayout:
         pdf.add_page()
         pdf.set_fill_color(0, 0, 0)
         for x, y, w, h in self._black_rects():
-            # Pequeño solape (0.02 mm) para que el visor no muestre filetes blancos entre celdas.
+            # Small overlap (0.02 mm) so the viewer does not show white hairlines between cells.
             pdf.rect(x - 0.01, y - 0.01, w + 0.02, h + 0.02, style="F")
         for x, y, w, h in self._line_rects():
             pdf.rect(x, y, w, h, style="F")
         pdf.set_text_color(0, 0, 0)
-        # Números de la regla
+        # Ruler numbers
         x0, yr, L = self.ruler
         pdf.set_font("Helvetica", size=6)
         for k in range(0, int(L) + 1, 10):
             pdf.text(x0 + k - (0.8 if k < 10 else 1.5), yr + 3.2, str(k))
-        pdf.text(x0, yr + 7.0, "Regla de verificacion: de 0 a 100 debe medir 100.0 mm con calibre.")
+        pdf.text(x0, yr + 7.0, tr("pdf.ruler"))
         for cx, cy, side in self.squares:
             pdf.text(cx - 2.5, cy + side / 2 + 3.2, f"{side:.0f} mm")
-        # Encabezado entre los marcadores superiores
+        # Header between the top markers
         pdf.set_font("Helvetica", style="B", size=8)
         ty = MARGIN + MARKER + 2.6
-        pdf.text(self.work_zone[0], ty, f"Calco a CAD - plantilla {self.name}")
+        pdf.text(self.work_zone[0], ty, tr("pdf.title", name=i18n.localize(paper_label(self.key), lang)))
         pdf.set_font("Helvetica", size=6.5)
-        pdf.text(self.work_zone[0], ty + 3,
-                 "Imprimir al 100 % (desactivar 'Ajustar a la pagina'). Calcar dentro del recuadro. No tapar los marcadores.")
-        # Esquinas de la zona de trabajo (marcas en gris, fuera de la zona)
+        pdf.text(self.work_zone[0], ty + 3, tr("pdf.instructions"))
+        # Corners of the work area (grey marks, outside the area)
         pdf.set_draw_color(170, 170, 170)
         pdf.set_line_width(0.2)
         x0z, y0z, x1z, y1z = self.work_zone
@@ -149,13 +160,13 @@ def layout(key: str) -> TemplateLayout:
     xs = np.linspace(MARGIN, W - MARGIN - MARKER, 5 if W < 250 else 7)
     ys = np.linspace(MARGIN, H - MARGIN - MARKER, 7 if H < 350 else 9)
     mid = first
-    for x in xs:  # fila superior
+    for x in xs:  # top row
         tl.markers[mid] = (float(x), MARGIN)
         mid += 1
-    for x in xs:  # fila inferior
+    for x in xs:  # bottom row
         tl.markers[mid] = (float(x), H - MARGIN - MARKER)
         mid += 1
-    for y in ys[1:-1]:  # columnas laterales (sin esquinas)
+    for y in ys[1:-1]:  # side columns (without corners)
         tl.markers[mid] = (MARGIN, float(y))
         mid += 1
         tl.markers[mid] = (W - MARGIN - MARKER, float(y))
@@ -163,7 +174,7 @@ def layout(key: str) -> TemplateLayout:
     inner = MARGIN + MARKER + GAP
     info_y1 = H - inner
     info_y0 = info_y1 - INFO_H
-    head = 6.0  # texto bajo la fila superior
+    head = 6.0  # text under the top row
     tl.work_zone = (inner, inner + head, W - inner, info_y0 - GAP)
     tl.info_zone = (inner, info_y0, W - inner, info_y1)
     tl.ruler = (inner + 2.0, info_y0 + 8.0, 100.0)
@@ -183,11 +194,11 @@ def layout_for_id(mid: int) -> TemplateLayout | None:
     return None
 
 
-def pdf_bytes(key: str) -> bytes:
-    return layout(key).to_pdf()
+def pdf_bytes(key: str, lang: str = "en") -> bytes:
+    return layout(key).to_pdf(lang)
 
 
-def _selftest_png(key="carta", px_per_mm=6.0) -> bytes:  # pragma: no cover - utilidad de depuración
+def _selftest_png(key="letter", px_per_mm=6.0) -> bytes:  # pragma: no cover - debugging helper
     tl = layout(key)
     m = np.zeros((int(tl.H * px_per_mm), int(tl.W * px_per_mm)), np.uint8)
     tl.rasterize(m, px_per_mm)

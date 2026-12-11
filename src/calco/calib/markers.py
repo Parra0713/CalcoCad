@@ -1,13 +1,13 @@
-"""Nivel 0: plantilla con marcadores AprilTag. Homografía de toda la hoja y distorsión radial.
+"""Level 0: template with AprilTag markers. Homography of the whole sheet and radial distortion.
 
-1. Detección con el detector ArUco/AprilTag de OpenCV sobre una copia reducida (rápido).
-2. Refinamiento propio a resolución completa: cada lado exterior de cada marcador se ajusta con
-   una recta a puntos de borde subpíxel (cruce de media altura negro→blanco) y las esquinas son
-   intersecciones de rectas. Más preciso que las esquinas que entrega el detector.
-3. Homografía por RANSAC + mínimos cuadrados. Con suficientes puntos se prueba además una
-   distorsión radial k1 (y k2); se elige el modelo con menor BIC (no se agrega distorsión si los
-   datos no la justifican).
-4. Incertidumbre por Monte Carlo: se perturban las esquinas con el residuo observado.
+1. Detection with OpenCV's ArUco/AprilTag detector on a reduced copy (fast).
+2. Our own refinement at full resolution: each outer side of each marker is fitted with a line
+   through sub-pixel edge points (half-height black→white crossing) and the corners are
+   intersections of lines. More accurate than the corners the detector returns.
+3. Homography by RANSAC + least squares. With enough points a radial distortion k1 (and k2) is
+   also tried; the model with the lowest BIC is chosen (no distortion is added unless the data
+   justify it).
+4. Monte Carlo uncertainty: the corners are perturbed with the observed residual.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import least_squares
 
+from ..i18n import msg
 from . import template as T
 from .core import Calibration, Distortion, apply_h
 
@@ -36,7 +37,7 @@ def _detector():
 
 
 def detect(gray: np.ndarray) -> list[tuple[int, np.ndarray]]:
-    """Detecta marcadores de cualquier plantilla. Devuelve [(id, esquinas 4×2 en px completos)]."""
+    """Detect the markers of any template. Returns [(id, 4×2 corners in full-image px)]."""
     h, w = gray.shape
     s = min(1.0, DETECT_LONG / max(h, w))
     g8 = (np.clip(gray, 0, 1) * 255).astype(np.uint8)
@@ -54,12 +55,12 @@ def detect(gray: np.ndarray) -> list[tuple[int, np.ndarray]]:
 
 
 def _edge_points(gray: np.ndarray, a: np.ndarray, b: np.ndarray, r: float) -> np.ndarray:
-    """Puntos subpíxel del borde negro→blanco a lo largo del lado a→b (marcador en sentido horario)."""
+    """Sub-pixel points of the black→white edge along side a→b (marker in clockwise order)."""
     L = float(np.linalg.norm(b - a))
     if L < 6:
         return np.zeros((0, 2))
     u = (b - a) / L
-    n = np.array([u[1], -u[0]])  # hacia fuera para esquinas en sentido horario (Y abajo)
+    n = np.array([u[1], -u[0]])  # outwards for corners in clockwise order (Y down)
     ts = np.linspace(0.12, 0.88, max(10, int(L * 0.76)))
     base = a[None, :] + ts[:, None] * (b - a)[None, :]
     off = np.arange(-r, r + 1e-9, 0.25)
@@ -118,11 +119,11 @@ def refine(gray: np.ndarray, corners: np.ndarray) -> np.ndarray | None:
         out.append(c1 + t[0] * d1)
     out = np.array(out)
     if np.max(np.linalg.norm(out - corners, axis=1)) > max(3.0, 0.6 * cell):
-        return None  # refinamiento inconsistente: descartar el marcador
+        return None  # inconsistent refinement: drop the marker
     return out
 
 
-# ------------------------------------------------------------------------------------------- modelo
+# ------------------------------------------------------------------------------------------- model
 def _h_from_params(x):
     return np.append(x[:8], 1.0).reshape(3, 3)
 
@@ -138,7 +139,7 @@ def _residuals(x, img, mm, c, f, nk):
 
 
 def fit_model(img: np.ndarray, mm: np.ndarray, shape) -> dict:
-    """Ajusta homografía (y distorsión si el BIC lo justifica). Devuelve dict con H, dist, rms, n."""
+    """Fit a homography (and distortion if the BIC justifies it). Returns a dict with H, dist, rms, n."""
     h, w = shape
     c = np.array([w / 2.0, h / 2.0])
     f = float(max(w, h))
@@ -161,7 +162,7 @@ def fit_model(img: np.ndarray, mm: np.ndarray, shape) -> dict:
         p = 8 + nk
         bic = n * math.log(max(rss, 1e-18) / n) + p * math.log(n)
         cand = {"x": sol.x, "nk": nk, "rss": rss, "bic": bic, "p": p}
-        if best is None or bic < best["bic"] - 2.0:  # exigir mejora clara
+        if best is None or bic < best["bic"] - 2.0:  # require a clear improvement
             best = cand
     H = _h_from_params(best["x"])
     dist = None
@@ -169,19 +170,19 @@ def fit_model(img: np.ndarray, mm: np.ndarray, shape) -> dict:
         k1 = float(best["x"][8])
         k2 = float(best["x"][9]) if best["nk"] > 1 else 0.0
         dist = Distortion(k1, k2, float(c[0]), float(c[1]), f)
-    rms = math.sqrt(best["rss"] / max(1, len(img_i)))  # mm por punto (2D)
-    sigma = math.sqrt(best["rss"] / max(1, n - best["p"]))  # mm por coordenada
+    rms = math.sqrt(best["rss"] / max(1, len(img_i)))  # mm per point (2D)
+    sigma = math.sqrt(best["rss"] / max(1, n - best["p"]))  # mm per coordinate
     return {"H": H, "dist": dist, "rms_mm": rms, "sigma_mm": sigma, "n": len(img_i), "n_total": len(img),
             "inliers": inl, "nk": best["nk"]}
 
 
 def monte_carlo(img_pts, mm_pts, model, eval_px, shape, n_iter=120, seed=0):
-    """Desviación relativa de distancias entre puntos de evaluación al perturbar las esquinas."""
+    """Relative deviation of the distances between evaluation points when the corners are perturbed."""
     rng = np.random.default_rng(seed)
     dist = model["dist"]
     und = dist.undistort(img_pts) if dist else img_pts
     H = model["H"]
-    # ruido en px equivalente al residuo observado en mm
+    # noise in px equivalent to the residual observed in mm
     J = np.linalg.norm(apply_h(H, und[:1] + [[1.0, 0.0]]) - apply_h(H, und[:1]))
     sig_px = model["sigma_mm"] / max(J, 1e-9)
     ev = dist.undistort(eval_px) if dist else eval_px
@@ -205,7 +206,7 @@ def calibrate(gray: np.ndarray, detections: list | None = None) -> Calibration |
     dets = detections if detections is not None else detect(gray)
     if not dets:
         return None
-    # La plantilla es la que más marcadores aporta
+    # The template is the one with the most markers
     counts: dict[str, int] = {}
     for mid, _ in dets:
         tl = T.layout_for_id(mid)
@@ -230,8 +231,8 @@ def calibrate(gray: np.ndarray, detections: list | None = None) -> Calibration |
     if not model:
         return None
     H, dist = model["H"], model["dist"]
-    cal = Calibration(level="marcadores", H=H, dist=dist)
-    # evaluación de incertidumbre sobre las esquinas de la zona de trabajo
+    cal = Calibration(level="markers", H=H, dist=dist)
+    # uncertainty evaluated on the corners of the work area
     wz_mm = tl.work_polygon_mm()
     wz_px = cal.mm_to_px(wz_mm)
     sig_rel = monte_carlo(img_pts, mm_pts, model, wz_px, gray.shape)
@@ -239,7 +240,7 @@ def calibrate(gray: np.ndarray, detections: list | None = None) -> Calibration |
     cal.sigma_abs = model["sigma_mm"]
     n_m = len(used)
     cal.confidence = float(np.clip(0.75 + 0.02 * n_m - 2.0 * model["rms_mm"], 0.3, 0.99))
-    # zona de trabajo densificada (sigue la distorsión de lente)
+    # densified work area (follows the lens distortion)
     dense = []
     for i in range(4):
         a, b = wz_mm[i], wz_mm[(i + 1) % 4]
@@ -247,23 +248,23 @@ def calibrate(gray: np.ndarray, detections: list | None = None) -> Calibration |
             dense.append(a + (b - a) * t)
     cal.work_zone_px = cal.mm_to_px(np.array(dense))
     cal.details.update({
-        "plantilla": tl.name, "plantilla_clave": tl.key, "marcadores": n_m, "marcadores_esperados": len(tl.markers),
-        "puntos": model["n"], "residuo_rms_mm": round(model["rms_mm"], 4),
-        "distorsion_modelo": ["ninguna", "k1", "k1+k2"][model["nk"]],
-        "centro_px": tuple(cal.mm_to_px(np.array([[(wz_mm[0, 0] + wz_mm[2, 0]) / 2, (wz_mm[0, 1] + wz_mm[2, 1]) / 2]]))[0]),
+        "template": tl.name, "template_key": tl.key, "markers": n_m, "expected_markers": len(tl.markers),
+        "points": model["n"], "residual_rms_mm": round(model["rms_mm"], 4),
+        "distortion_model": ["none", "k1", "k1+k2"][model["nk"]],
+        "center_px": tuple(cal.mm_to_px(np.array([[(wz_mm[0, 0] + wz_mm[2, 0]) / 2, (wz_mm[0, 1] + wz_mm[2, 1]) / 2]]))[0]),
     })
     if n_m < 6:
-        cal.warnings.append(f"Solo se detectaron {n_m} de {len(tl.markers)} marcadores: la corrección de perspectiva es menos robusta.")
+        cal.warnings.append(msg("calib.warn.few_markers", n=n_m, total=len(tl.markers)))
     if model["rms_mm"] > 0.15:
-        cal.warnings.append(f"Residuo alto en los marcadores ({model['rms_mm']:.2f} mm): ¿hoja curvada o impresión escalada?")
-    cal.warnings.append("Verifica con calibre que la regla impresa de la plantilla mide 100.0 mm (impresión al 100 %).")
-    cal.details["marcadores_px"] = [(mid, c.tolist()) for mid, c in dets]
+        cal.warnings.append(msg("calib.warn.marker_residual", rms=f"{model['rms_mm']:.2f}"))
+    cal.warnings.append(msg("calib.warn.check_ruler"))
+    cal.details["markers_px"] = [(mid, c.tolist()) for mid, c in dets]
     return cal
 
 
 def marker_quads_px(cal: Calibration, keys: list[int] | None = None) -> list[np.ndarray]:
-    """Cuadriláteros de los marcadores de la plantilla (con zona blanca de 1 celda) en px."""
-    key = cal.details.get("plantilla_clave")
+    """Quadrilaterals of the template markers (with a white zone of 1 cell) in px."""
+    key = cal.details.get("template_key")
     if not key:
         return []
     tl = T.layout(key)

@@ -1,16 +1,16 @@
-"""Topología de lazos y regla de contacto.
+"""Loop topology and the contact rule.
 
-Idea central: no se siguen los bordes del trazo. Se etiquetan las regiones SIN tinta. Cada región
-encerrada por un anillo de trazo es un "lazo". Su frontera es exactamente el borde del trazo que
-tocó la pieza:
+Main idea: the stroke edges are not followed. The regions WITHOUT ink are labelled. Each region
+enclosed by a ring of stroke is a "loop". Its boundary is exactly the edge of the stroke that
+touched the part:
 
-- Lazo de profundidad impar (pieza): la región es el interior del anillo exterior → su borde es el
-  borde INTERIOR del trazo exterior.
-- Lazo de profundidad par (agujero trazado por dentro): el material de la pieza es la región que
-  RODEA al anillo del agujero → el borde de esa región allí es el borde EXTERIOR del anillo.
+- Loop of odd depth (part): the region is the inside of the outer ring → its edge is the INNER
+  edge of the outer stroke.
+- Loop of even depth (hole traced from inside): the part's material is the region that
+  SURROUNDS the hole's ring → that region's edge there is the OUTER edge of the ring.
 
-Por eso la pieza es literalmente la región sin tinta del lazo exterior, con los agujeros que
-deja la tinta de los anillos interiores. Una sola operación cumple la regla para exteriores y agujeros.
+So the part is literally the ink-free region of the outer loop, with the holes left by the ink
+of the inner rings. A single operation applies the rule to outlines and holes alike.
 """
 
 from __future__ import annotations
@@ -20,12 +20,14 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-ROLE_PIECE = "pieza"
-ROLE_HOLE = "agujero"
-ROLE_IGNORED = "ignorado"
-ROLE_CALIB = "calibracion"
-ROLE_MARKER = "marcador"
-ROLE_OUTSIDE = "fuera"
+from .i18n import Msg, msg
+
+ROLE_PIECE = "piece"
+ROLE_HOLE = "hole"
+ROLE_IGNORED = "ignored"
+ROLE_CALIB = "calibration"
+ROLE_MARKER = "marker"
+ROLE_OUTSIDE = "outside"
 
 ROLES_USER = (ROLE_PIECE, ROLE_HOLE, ROLE_IGNORED)
 
@@ -34,20 +36,20 @@ ROLES_USER = (ROLE_PIECE, ROLE_HOLE, ROLE_IGNORED)
 class Loop:
     id: int
     label: int
-    ref: tuple[float, float]  # punto interior representativo (x, y), el más alejado de la tinta
+    ref: tuple[float, float]  # representative inside point (x, y), the one furthest from the ink
     area_px: float
-    bbox: tuple[int, int, int, int]  # x0, y0, x1, y1 (incluyente)
-    ring: int  # componente de tinta que lo encierra
+    bbox: tuple[int, int, int, int]  # x0, y0, x1, y1 (inclusive)
+    ring: int  # ink component that encloses it
     depth: int
-    parent: int | None  # id del lazo que rodea al anillo (o None si es de primer nivel)
+    parent: int | None  # id of the loop around the ring (or None at the top level)
     inscribed_px: float
     role: str = ROLE_PIECE
     auto_role: str = ROLE_PIECE
-    reason: str = ""
+    reason: Msg | str = ""
     user_set: bool = False
     touches_sibling: bool = False
     listed: bool = True
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Msg] = field(default_factory=list)
 
     @property
     def eq_diam_px(self) -> float:
@@ -63,8 +65,8 @@ class Topology:
     loops: list[Loop]
     by_label: dict
     ink: np.ndarray | None = None
-    ink_stats: np.ndarray | None = None  # x, y, ancho, alto, área de cada componente de tinta
-    pore_fill: np.ndarray | None = None  # píxeles rellenados por el cierre anti-poros (resolución completa)
+    ink_stats: np.ndarray | None = None  # x, y, width, height, area of each ink component
+    pore_fill: np.ndarray | None = None  # pixels filled by the anti-pore closing (full resolution)
 
     def loop_at(self, x: float, y: float) -> Loop | None:
         h, w = self.shape
@@ -74,7 +76,7 @@ class Topology:
         lab = int(self.nonink_labels[yi, xi])
         if lab in self.by_label:
             return self.by_label[lab]
-        # El clic cayó sobre tinta: buscar el lazo más cercano en una vecindad pequeña.
+        # The click landed on ink: look for the nearest loop in a small neighbourhood.
         r = 6
         y0, y1, x0, x1 = max(0, yi - r), min(h, yi + r + 1), max(0, xi - r), min(w, xi + r + 1)
         win = self.nonink_labels[y0:y1, x0:x1]
@@ -95,8 +97,8 @@ class Topology:
 
 
 def _first_index(labels: np.ndarray, stats: np.ndarray) -> np.ndarray:
-    """Índice plano (orden ráster) de la primera aparición de cada etiqueta: el píxel más alto a la
-    izquierda. Se busca solo en la fila superior de su caja envolvente."""
+    """Flat index (raster order) of the first appearance of each label: the topmost pixel on the
+    left. Only the top row of its bounding box is searched."""
     n = len(stats)
     W = labels.shape[1]
     out = np.full(n, -1, np.int64)
@@ -116,14 +118,14 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
 
     border = np.concatenate([lab_r[0, :], lab_r[-1, :], lab_r[:, 0], lab_r[:, -1]])
     background = set(int(v) for v in np.unique(border) if v != 0)
-    # Una imagen sin papel en el borde (todo tinta en el marco) no deja fondo: tratamos 0 como tinta.
+    # An image without paper on its border (all ink on the frame) leaves no background: treat 0 as ink.
 
     first_r = _first_index(lab_r, st_r)
     first_k = _first_index(lab_k, st_k)
     flat_r = lab_r.ravel()
     flat_k = lab_k.ravel()
 
-    # Anillo que encierra a cada región y región exterior de cada anillo.
+    # Ring that encloses each region, and outer region of each ring.
     enc = np.zeros(n_r, np.int64)
     for r in range(1, n_r):
         i = first_r[r]
@@ -131,7 +133,7 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
             continue
         above = i - w
         enc[r] = flat_k[above] if above >= 0 else 0
-    par = np.zeros(n_k, np.int64)  # etiqueta de región exterior (0 = fuera de la imagen)
+    par = np.zeros(n_k, np.int64)  # label of the outer region (0 = outside the image)
     for k in range(1, n_k):
         i = first_k[k]
         above = i - w
@@ -154,7 +156,7 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
         loops.append(lp)
         by_label[r] = lp
 
-    # Profundidad: región → anillo que la encierra → región exterior de ese anillo → ...
+    # Depth: region → ring that encloses it → outer region of that ring → ...
     depth_cache: dict[int, int] = {}
 
     def depth_of(r: int, guard: int = 0) -> int:
@@ -174,8 +176,8 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
         outer = int(par[lp.ring])
         lp.parent = by_label[outer].id if outer in by_label else None
 
-    # Hermanos que comparten anillo (trazos que se tocan): si un lazo queda rodeado casi por completo
-    # por un hermano mayor, es un agujero de ese hermano.
+    # Siblings sharing a ring (strokes that touch): if a loop is almost completely surrounded by a
+    # larger sibling, it is a hole of that sibling.
     groups: dict[int, list[Loop]] = {}
     for lp in loops:
         groups.setdefault(lp.ring, []).append(lp)
@@ -186,8 +188,8 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
             continue
         members.sort(key=lambda l: -l.area_px)
         for small in members[1:]:
-            # Lazos diminutos (huecos en el grano del grafito) no pueden ser agujeros de nadie: se saltan,
-            # y así una foto de 12 MP con miles de ellos no se vuelve lenta.
+            # Tiny loops (gaps in the graphite grain) cannot be anybody's holes: they are skipped, so a
+            # 12 MP photo with thousands of them does not become slow.
             if small.inscribed_px < max(1.2, 0.6 * width_px) or small.eq_diam_px < 2.5 * max(width_px, 1.0):
                 continue
             x0, y0, x1, y1 = small.bbox
@@ -206,20 +208,20 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
                 small.parent = big.id
                 small.depth = big.depth + 1
                 small.touches_sibling = True
-                small.warnings.append("El trazo de este lazo toca otro trazo: en la zona de contacto el borde es ambiguo.")
+                small.warnings.append(msg("topo.warn.touching"))
 
-    # Roles por defecto
+    # Default roles
     w_ = max(1.0, width_px)
     min_piece = min_piece_diam_px if min_piece_diam_px else 6.0 * w_
     for lp in loops:
         odd = lp.depth % 2 == 1
         if lp.inscribed_px < max(1.2, 0.6 * w_):
-            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, "franja entre trazos dobles", False
+            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, msg("topo.reason.double_stroke"), False
         elif odd and lp.eq_diam_px < min_piece:
-            lp.auto_role, lp.reason = ROLE_IGNORED, "demasiado pequeño para ser pieza"
+            lp.auto_role, lp.reason = ROLE_IGNORED, msg("topo.reason.too_small")
             lp.listed = lp.eq_diam_px >= 3.0 * w_
         elif not odd and lp.eq_diam_px < 2.5 * w_:
-            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, "lazo diminuto (texto o mancha)", False
+            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, msg("topo.reason.tiny_loop"), False
         else:
             lp.auto_role = ROLE_PIECE if odd else ROLE_HOLE
         lp.role = lp.auto_role
@@ -230,7 +232,7 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
 
 
 def _detect_grid(loops: list[Loop]) -> None:
-    """Muchas celdas casi idénticas → papel cuadriculado: no son piezas."""
+    """Many almost identical cells → squared paper: they are not parts."""
     cand = [l for l in loops if l.auto_role == ROLE_PIECE]
     if len(cand) < 25:
         return
@@ -243,12 +245,12 @@ def _detect_grid(loops: list[Loop]) -> None:
             rect = (x1 - x0 + 1) * (y1 - y0 + 1)
             if l.area_px / max(rect, 1) > 0.75:
                 l.auto_role = l.role = ROLE_IGNORED
-                l.reason = "celda de cuadrícula"
+                l.reason = msg("topo.reason.grid_cell")
                 l.listed = False
 
 
 def ink_label_near(topo: Topology, p, r: float) -> int:
-    """Componente de tinta más cercano al punto p (x, y) dentro de un radio r; 0 si no hay."""
+    """Ink component nearest to point p (x, y) within radius r; 0 if there is none."""
     h, w = topo.shape
     x, y = float(p[0]), float(p[1])
     R = int(np.ceil(r))
@@ -265,7 +267,7 @@ def ink_label_near(topo: Topology, p, r: float) -> int:
 
 
 def apply_overrides(topo: Topology, overrides: list[tuple[float, float, str]]) -> None:
-    """Aplica las clasificaciones del usuario (guardadas como punto + rol, estables entre recálculos)."""
+    """Apply the user's classifications (stored as point + role, stable across recomputations)."""
     for lp in topo.loops:
         lp.role = lp.auto_role if lp.role not in (ROLE_CALIB, ROLE_MARKER, ROLE_OUTSIDE) else lp.role
         lp.user_set = False
@@ -274,14 +276,14 @@ def apply_overrides(topo: Topology, overrides: list[tuple[float, float, str]]) -
         if lp is None or lp.role in (ROLE_CALIB,):
             continue
         if role in (ROLE_PIECE, ROLE_HOLE) and (lp.inscribed_px < 1.0 or lp.area_px < 12):
-            continue  # el punto cayó en un lazo diminuto (cambió la sensibilidad): no es la pieza que se marcó
+            continue  # the point fell in a tiny loop (the sensitivity changed): it is not the part that was marked
         lp.role = role
         lp.user_set = True
         lp.listed = True
 
 
-def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, reason: str) -> list[Loop]:
-    """Marca como no-pieza los lazos cuyo punto interior cae dentro de alguno de los polígonos."""
+def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, reason: Msg) -> list[Loop]:
+    """Mark as non-part the loops whose inside point falls in any of the polygons."""
     hit = []
     for lp in topo.loops:
         for poly in polys_px:
@@ -294,7 +296,7 @@ def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, r
     return hit
 
 
-def exclude_outside(topo: Topology, inside_poly_px: np.ndarray, reason: str) -> None:
+def exclude_outside(topo: Topology, inside_poly_px: np.ndarray, reason: Msg) -> None:
     poly = inside_poly_px.astype(np.float32).reshape(-1, 1, 2)
     for lp in topo.loops:
         if cv2.pointPolygonTest(poly, lp.ref, False) < 0:
@@ -306,13 +308,13 @@ def exclude_outside(topo: Topology, inside_poly_px: np.ndarray, reason: str) -> 
 @dataclass
 class PieceMask:
     loop: Loop
-    outer: np.ndarray  # contorno de píxeles (N,2) x,y en coordenadas de imagen
+    outer: np.ndarray  # pixel outline (N,2) x,y in image coordinates
     holes: list[np.ndarray]
-    hole_loops: list[list[int]]  # ids de lazos-agujero que justifican cada agujero
+    hole_loops: list[list[int]]  # ids of the hole loops that justify each hole
 
 
 def piece_masks(topo: Topology) -> list[PieceMask]:
-    """Contornos en píxeles de cada pieza (región sin tinta + agujeros justificados por lazos-agujero)."""
+    """Pixel outlines of each part (ink-free region + holes justified by hole loops)."""
     out = []
     holes_of: dict[int, list[Loop]] = {}
     for lp in topo.loops:

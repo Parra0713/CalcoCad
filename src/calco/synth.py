@@ -1,12 +1,12 @@
-"""Generador de calcos sintéticos con verdad terreno, para las pruebas automáticas.
+"""Synthetic tracings with ground truth, for the automated tests.
 
-Modelo del lápiz (lo que hace realmente una punta de radio w/2 apoyada contra la pieza):
-- Contorno exterior: la punta recorre la pieza por fuera. El borde del trazo que toca la pieza
-  es el CIERRE morfológico de la pieza con un disco de radio w/2: las esquinas convexas quedan
-  vivas y las cóncavas se redondean con radio w/2 (la punta no entra en ellas).
-- Agujero trazado por dentro: el borde que toca el material es la APERTURA del agujero.
-- El borde exterior del trazo (el que no toca nada) tiene grosor irregular.
-Todo en mm sobre el papel (Y hacia abajo); la imagen se renderiza con supermuestreo.
+Pencil model (what a tip of radius w/2 pressed against the part really does):
+- Outer outline: the tip runs around the outside of the part. The stroke edge that touches the part
+  is the morphological CLOSING of the part with a disc of radius w/2: convex corners stay sharp
+  and concave ones are rounded with radius w/2 (the tip does not get into them).
+- Hole traced from inside: the edge that touches the material is the OPENING of the hole.
+- The outer edge of the stroke (the one that touches nothing) has an uneven width.
+Everything in mm on the paper (Y pointing down); the image is rendered with supersampling.
 """
 
 from __future__ import annotations
@@ -23,11 +23,11 @@ from shapely.geometry import LineString, Point, Polygon, box
 from .calib.core import Distortion, apply_h
 
 
-# ----------------------------------------------------------------------------- formas de prueba
+# ----------------------------------------------------------------------------- test shapes
 def shape_bracket(x0=20.0, y0=20.0) -> Polygon:
-    """Escuadra en L con muesca, filete, agujero redondo y agujero cuadrado."""
+    """L-shaped bracket with a notch, a fillet, a round hole and a square hole."""
     outer = Polygon([(0, 0), (60, 0), (60, 18), (34, 18), (34, 26), (28, 26), (28, 18), (18, 18), (18, 45), (0, 45)])
-    # filete en la esquina exterior (0,45) → redondeo de 5 mm
+    # fillet on the outer corner (0,45) → 5 mm rounding
     fil = box(0, 40, 5, 45).difference(Point(5, 40).buffer(5, quad_segs=64))
     outer = outer.difference(fil)
     hole1 = Point(48, 9).buffer(3.5, quad_segs=64)
@@ -46,7 +46,7 @@ def shape_blob(cx=125.0, cy=45.0, r=22.0, seed=3) -> Polygon:
 
 
 def shape_triangle(x0=95.0, y0=78.0) -> Polygon:
-    """Cuadrilátero con una esquina aguda (~40°)."""
+    """Quadrilateral with a sharp corner (~40°)."""
     g = Polygon([(0, 30), (40, 30), (14, 8), (4, 12)])
     return translate(g, x0, y0)
 
@@ -59,7 +59,7 @@ def default_pieces() -> list[Polygon]:
     return [shape_bracket(), shape_blob(), shape_triangle(), shape_washer()]
 
 
-# ----------------------------------------------------------------------------- trazo de lápiz
+# ----------------------------------------------------------------------------- pencil stroke
 def _perturb_ring(poly: Polygon, amp: float, rng, outward: bool, step: float = 0.05) -> Polygon:
     ring = np.asarray(poly.exterior.coords)[:-1]
     per = LineString(np.vstack([ring, ring[:1]])).length
@@ -70,7 +70,7 @@ def _perturb_ring(poly: Polygon, amp: float, rng, outward: bool, step: float = 0
     sm = np.roll(P, -1, 0) - np.roll(P, 1, 0)
     nrm = np.stack([sm[:, 1], -sm[:, 0]], 1)
     nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
-    # orientar la normal hacia fuera del polígono
+    # orient the normal out of the polygon
     test = Point(*(P[0] + 0.01 * nrm[0]))
     if poly.contains(test):
         nrm = -nrm
@@ -78,7 +78,7 @@ def _perturb_ring(poly: Polygon, amp: float, rng, outward: bool, step: float = 0
         nrm = -nrm
     k = np.fft.rfftfreq(n, d=per / n)
     spec = rng.normal(size=k.size) + 1j * rng.normal(size=k.size)
-    spec *= np.exp(-(k / 0.35) ** 2)  # irregularidad de longitud de onda ~ 3 mm
+    spec *= np.exp(-(k / 0.35) ** 2)  # irregularity with a wavelength of ~3 mm
     noise = np.fft.irfft(spec, n)
     noise = noise / (np.max(np.abs(noise)) + 1e-12)
     Q = P + (amp * noise)[:, None] * nrm
@@ -86,7 +86,7 @@ def _perturb_ring(poly: Polygon, amp: float, rng, outward: bool, step: float = 0
 
 
 def pencil_stroke(piece: Polygon, w: float, rng, gaps: int = 1, gap_len=(0.5, 1.4)) -> shapely.Geometry:
-    """Región de grafito alrededor de una pieza (exterior por fuera, agujeros por dentro)."""
+    """Graphite region around a part (outer outline outside, holes inside)."""
     outer_filled = Polygon(piece.exterior)
     contact_out = outer_filled.buffer(w / 2, quad_segs=32).buffer(-w / 2, quad_segs=32)
     far = _perturb_ring(outer_filled.buffer(w, quad_segs=32), 0.3 * w, rng, outward=True)
@@ -101,7 +101,7 @@ def pencil_stroke(piece: Polygon, w: float, rng, gaps: int = 1, gap_len=(0.5, 1.
         inner = _perturb_ring(inner if isinstance(inner, Polygon) else max(inner.geoms, key=lambda g: g.area), 0.25 * w, rng, outward=False)
         strokes.append(contact_in.difference(inner))
     g = shapely.union_all(strokes)
-    # huecos: el lápiz se levantó
+    # gaps: the pencil lifted
     for _ in range(gaps):
         line = outer_filled.buffer(w / 2).exterior
         s = rng.uniform(0, line.length)
@@ -117,11 +117,11 @@ def drawn_square(center, side, w, angle_deg=0.0) -> Polygon:
     return rotate(ring, angle_deg, origin=center)
 
 
-# ----------------------------------------------------------------------------- rasterización
+# ----------------------------------------------------------------------------- rasterisation
 def _fill(mask: np.ndarray, geom, scale: float, value=255):
-    """Rellena una geometría en mm sobre un lienzo de `scale` px/mm (bordes de píxel en enteros).
-    Cada polígono se dibuja en un lienzo propio y se combina con un máximo: así los agujeros de un
-    polígono no borran otro polígono que esté dentro de ellos (p. ej. el trazo de un agujero)."""
+    """Fill a geometry in mm on a canvas of `scale` px/mm (pixel edges on integers).
+    Each polygon is drawn on its own canvas and combined with a maximum: that way the holes of one
+    polygon do not erase another polygon inside them (e.g. the stroke of a hole)."""
     if geom.is_empty:
         return
     polys = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
@@ -151,24 +151,24 @@ class Scene:
     pieces: list[Polygon] = field(default_factory=default_pieces)
     stroke_w: tuple[float, float] = (0.45, 0.65)
     gaps_per_piece: int = 1
-    gap_len_mm: tuple[float, float] = (0.5, 1.4)  # largo de cada hueco del lápiz
-    square: tuple | None = ((165.0, 95.0), 20.0, 0.5)  # (centro, lado, grosor) eje del trazo
+    gap_len_mm: tuple[float, float] = (0.5, 1.4)  # length of each pencil gap
+    square: tuple | None = ((165.0, 95.0), 20.0, 0.5)  # (centre, side, width) on the stroke centre line
     text: list[tuple] = field(default_factory=lambda: [((60.0, 112.0), "M3 x2")])
-    template: object | None = None  # TemplateLayout (marcadores) dibujado en el papel
+    template: object | None = None  # TemplateLayout (markers) drawn on the paper
     graphite_tone: tuple[float, float] = (0.30, 0.55)
     seed: int = 0
-    extra_squares: list[tuple] = field(default_factory=list)  # más cuadros (centro, lado, grosor), p. ej. superpuestos
-    # Piezas calcadas con mano más suave (índices en `pieces`) y su tono de grafito (más claro = más débil).
+    extra_squares: list[tuple] = field(default_factory=list)  # more squares (centre, side, width), e.g. overlapping
+    # Parts traced with a softer hand (indices into `pieces`) and their graphite tone (lighter = fainter).
     faint_pieces: tuple = ()
     faint_tone: tuple[float, float] = (0.72, 0.80)
-    # Grafito poroso como se ve en escaneos de 600+ dpi: fracción del trazo donde el papel queda a la vista
-    # y tamaño típico del poro (mm).
+    # Porous graphite as seen on scans at 600+ dpi: fraction of the stroke where the paper shows through
+    # and typical pore size (mm).
     porosity: float = 0.0
     pore_mm: float = 0.035
 
 
 def render_paper(scene: Scene, px_per_mm: float, ss: int = 3) -> tuple[np.ndarray, dict]:
-    """Papel con trazos, en escala de grises float [0,1], a `px_per_mm` (bordes de píxel en enteros)."""
+    """Paper with strokes, as float greyscale in [0,1], at `px_per_mm` (pixel edges on integers)."""
     rng = np.random.default_rng(scene.seed)
     W, H = scene.paper_mm
     S = px_per_mm * ss
@@ -197,13 +197,13 @@ def render_paper(scene: Scene, px_per_mm: float, ss: int = 3) -> tuple[np.ndarra
     alpha_f = cv2.resize(faint_hi, size_lo, interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0 if faint_hi is not None else None
     print_alpha = cv2.resize(ink_hi, size_lo, interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
     del stroke_hi, ink_hi, faint_hi
-    # papel con textura suave y grafito con grano
+    # paper with a soft texture and grainy graphite
     paper = 0.93 + 0.012 * cv2.GaussianBlur(rng.normal(size=shape_lo).astype(np.float32), (0, 0), 1.2)
     tone_field = cv2.resize(rng.uniform(*scene.graphite_tone, size=(8, 8)).astype(np.float32), size_lo, interpolation=cv2.INTER_CUBIC)
     grain = 0.05 * cv2.GaussianBlur(rng.normal(size=shape_lo).astype(np.float32), (0, 0), 0.7)
     tone = np.clip(tone_field + grain, 0.15, 0.8)
     if scene.porosity > 0:
-        # el grafito se deposita en las crestas del papel: poros de papel limpio dentro del trazo
+        # graphite settles on the paper ridges: pores of clean paper inside the stroke
         sig = max(0.5, scene.pore_mm * px_per_mm / 2.0)
         nz = cv2.GaussianBlur(rng.normal(size=shape_lo).astype(np.float32), (0, 0), sig)
         cover = (nz > np.quantile(nz, scene.porosity)).astype(np.float32)
@@ -220,7 +220,7 @@ def render_paper(scene: Scene, px_per_mm: float, ss: int = 3) -> tuple[np.ndarra
 
 
 def scan(scene: Scene, dpi: float = 300.0, noise: float = 0.006, blur: float = 0.5, seed: int = 1) -> tuple[np.ndarray, dict]:
-    """Escaneo: proyección ortogonal exacta, iluminación casi uniforme. Devuelve uint8 RGB."""
+    """Scan: exact orthogonal projection, almost uniform illumination. Returns uint8 RGB."""
     rng = np.random.default_rng(seed)
     pxmm = dpi / 25.4
     img, info = render_paper(scene, pxmm)
@@ -239,13 +239,13 @@ def scan(scene: Scene, dpi: float = 300.0, noise: float = 0.006, blur: float = 0
 def photo(scene: Scene, size=(3000, 2250), tilt=0.06, rot_deg=4.0, fill=0.82, k1=-0.04, shadow=True,
           noise=0.012, jpeg_q=90, seed=2, paper_density=18.0, texture: float = 0.0,
           hard_shadow: list | None = None, flat_masks: list | None = None) -> tuple[np.ndarray, dict]:
-    """Foto de celular: perspectiva, distorsión de lente, sombra, viñeteo, ruido y JPEG.
+    """Phone photo: perspective, lens distortion, shadow, vignetting, noise and JPEG.
 
-    Extras para reproducir fotos reales difíciles:
-    - texture: desviación de una textura de papel granulada (≈ 0.015 en fotos reales de celular).
-    - hard_shadow: polígonos (mm del papel) con sombra de borde nítido (factor 0.82).
-    - flat_masks: [(polígono en mm del papel, gris)] rellenos planos digitales (tachaduras de privacidad,
-      objetos encima de la hoja)."""
+    Extras to reproduce hard real photos:
+    - texture: deviation of a grainy paper texture (≈ 0.015 in real phone photos).
+    - hard_shadow: polygons (paper mm) with a sharp-edged shadow (factor 0.82).
+    - flat_masks: [(polygon in paper mm, grey)] flat digital fills (privacy scribbles,
+  objects lying on the sheet)."""
     rng = np.random.default_rng(seed)
     W, H = scene.paper_mm
     paper, info = render_paper(scene, paper_density, ss=2)
@@ -256,7 +256,7 @@ def photo(scene: Scene, size=(3000, 2250), tilt=0.06, rot_deg=4.0, fill=0.82, k1
     R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
     corners_mm = np.array([[0, 0], [W, 0], [W, H], [0, H]], float)
     base = (corners_mm - [W / 2, H / 2]) * sc
-    # perspectiva: el borde superior se aleja (más angosto), con un poco de asimetría lateral
+    # perspective: the top edge moves away (narrower), with a little sideways asymmetry
     persp = np.array([[1 - tilt, 1 - 0.6 * tilt], [1 - tilt, 1 - 0.6 * tilt], [1 + tilt, 1 + 0.4 * tilt], [1 + tilt, 1 + 0.4 * tilt]])
     persp[1] *= 1 - 0.3 * tilt
     persp[2] *= 1 - 0.3 * tilt
@@ -273,7 +273,7 @@ def photo(scene: Scene, size=(3000, 2250), tilt=0.06, rot_deg=4.0, fill=0.82, k1
     table = 0.28 + 0.03 * cv2.GaussianBlur(rng.normal(size=(ih, iw)).astype(np.float32), (0, 0), 3)
     warped = cv2.remap(paper, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
     img = np.where(warped < 0, table, warped).astype(np.float32)
-    # iluminación: gradiente + viñeteo + sombra suave de la mano/celular
+    # illumination: gradient + vignetting + soft shadow of the hand/phone
     yy, xx = np.mgrid[0:ih, 0:iw].astype(np.float32)
     illum = 0.92 + 0.10 * (xx / iw) - 0.06 * (yy / ih)
     r2 = ((xx - cx) ** 2 + (yy - cy) ** 2) / (0.6 * max(iw, ih)) ** 2
@@ -303,7 +303,7 @@ def photo(scene: Scene, size=(3000, 2250), tilt=0.06, rot_deg=4.0, fill=0.82, k1
     for poly, val in flat_masks or []:
         cv2.fillPoly(img, [to_img(poly)], float(val))
     u8 = np.clip(img * 255, 0, 255).astype(np.uint8)
-    rgb = np.stack([u8, u8, (u8.astype(np.float32) * 0.97).astype(np.uint8)], -1)  # papel ligeramente cálido
+    rgb = np.stack([u8, u8, (u8.astype(np.float32) * 0.97).astype(np.uint8)], -1)  # slightly warm paper
     if jpeg_q:
         ok, enc = cv2.imencode(".jpg", rgb[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, jpeg_q])
         rgb = cv2.imdecode(enc, cv2.IMREAD_COLOR)[..., ::-1].copy()
@@ -321,24 +321,24 @@ def ellipse_mm(cx: float, cy: float, a: float, b: float, n: int = 90) -> np.ndar
 
 
 def hard_case(seed: int = 4, size=(2448, 3264), fill: float = 1.3, tilt: float = 0.005) -> tuple[Scene, np.ndarray, dict]:
-    """Réplica de una foto real difícil: papel con textura fuerte, tachaduras planas (una dentro de una
-    pieza), sombra de borde nítido que cruza piezas y dos cuadros de referencia superpuestos (el de
-    20 mm y otro de 19 mm). La foto está girada 180°."""
+    """Replica of a hard real photo: strongly textured paper, flat scribbles (one inside a part), a
+    sharp-edged shadow crossing parts and two overlapping reference squares (the 20 mm one and another
+    of 19 mm). The photo is rotated 180°."""
     pcs = [translate(g, 25, 30) for g in default_pieces()]
     sc = Scene(paper_mm=(215.9, 279.4), pieces=pcs, square=((160.0, 200.0), 20.0, 0.5),
                text=[((40.0, 200.0), "M3 x2")], gaps_per_piece=1, seed=seed,
                extra_squares=[((165.0, 206.0), 19.0, 0.8)])
-    masks = [(ellipse_mm(198.0, 24.0, 22.0, 13.0), 0.62),      # tachadura grande sobre la hoja
-             (ellipse_mm(30.0, 235.0, 25.0, 30.0), 0.60),      # otra que llega al borde de la foto
-             (ellipse_mm(71.0, 59.0, 3.5, 2.5), 0.80)]          # tachadura clara dentro de una pieza
+    masks = [(ellipse_mm(198.0, 24.0, 22.0, 13.0), 0.62),      # large scribble on the sheet
+             (ellipse_mm(30.0, 235.0, 25.0, 30.0), 0.60),      # another that reaches the edge of the photo
+             (ellipse_mm(71.0, 59.0, 3.5, 2.5), 0.80)]          # light scribble inside a part
     shadow = [np.array([[0.0, 115.0], [120.0, 100.0], [140.0, 279.4], [0.0, 279.4]])]
     rgb, info = photo(sc, size=size, tilt=tilt, rot_deg=180.0, fill=fill, k1=0.0, paper_density=16.0, seed=seed,
                       texture=0.018, hard_shadow=shadow, flat_masks=masks)
     return sc, rgb, info
 
 
-def template_scene(key: str = "carta", square: bool = True, seed: int = 0, gaps: int = 1) -> Scene:
-    """Escena sobre la plantilla de marcadores: piezas dentro de la zona de trabajo."""
+def template_scene(key: str = "letter", square: bool = True, seed: int = 0, gaps: int = 1) -> Scene:
+    """Scene on the marker template: parts inside the work area."""
     from .calib import template as T
 
     tl = T.layout(key)
@@ -350,9 +350,9 @@ def template_scene(key: str = "carta", square: bool = True, seed: int = 0, gaps:
                  template=tl, seed=seed, gaps_per_piece=gaps)
 
 
-# ----------------------------------------------------------------------------- línea de comandos
+# ----------------------------------------------------------------------------- command line
 def _gt_svg(scene: Scene) -> str:
-    """Verdad terreno en SVG (mm) para comparar a ojo con la salida."""
+    """Ground truth as SVG (mm) to compare with the output by eye."""
     from .export import _f
 
     W, H = scene.paper_mm
@@ -362,40 +362,40 @@ def _gt_svg(scene: Scene) -> str:
         for ring in [g.exterior] + list(g.interiors):
             c = np.asarray(ring.coords)[:-1]
             d.append("M" + " L".join(f"{_f(x)} {_f(y)}" for x, y in c) + " Z")
-        paths.append(f'  <path id="verdad_{i}" d="{" ".join(d)}" fill="#000" fill-rule="evenodd"/>')
+        paths.append(f'  <path id="truth_{i}" d="{" ".join(d)}" fill="#000" fill-rule="evenodd"/>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{_f(W)}mm" height="{_f(H)}mm" viewBox="0 0 {_f(W)} {_f(H)}">\n'
             + "\n".join(paths) + "\n</svg>\n")
 
 
-def main(argv=None):  # pragma: no cover - utilidad
-    """Genera imágenes de ejemplo con su verdad terreno: python -m calco.synth --salida ejemplos"""
+def main(argv=None):  # pragma: no cover - helper
+    """Writes example images with their ground truth: python -m calco.synth --output examples"""
     import argparse
     from pathlib import Path
 
     from PIL import Image
 
-    ap = argparse.ArgumentParser(description="Generador de calcos sintéticos con verdad terreno")
-    ap.add_argument("--salida", default="ejemplos")
+    ap = argparse.ArgumentParser(description="Synthetic tracings with ground truth")
+    ap.add_argument("--output", "--salida", dest="output", default="examples", help="output folder (--salida is the old name)")
     a = ap.parse_args(argv)
-    out = Path(a.salida)
+    out = Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
 
     sc = Scene(square=((165.0, 95.0), 20.0, 0.5))
     rgb, _ = scan(sc, dpi=300)
-    Image.fromarray(rgb).save(out / "escaneo_300dpi.png", dpi=(300, 300))
-    (out / "escaneo_300dpi_verdad.svg").write_text(_gt_svg(sc), encoding="utf-8")
+    Image.fromarray(rgb).save(out / "scan_300dpi.png", dpi=(300, 300))
+    (out / "scan_300dpi_truth.svg").write_text(_gt_svg(sc), encoding="utf-8")
 
-    sc = template_scene("carta", square=True)
+    sc = template_scene("letter", square=True)
     rgb, _ = photo(sc, size=(3024, 4032), tilt=0.07, rot_deg=3, fill=0.86, k1=-0.05, paper_density=18.0)
-    Image.fromarray(rgb).save(out / "foto_plantilla_carta.jpg", quality=90)
-    (out / "foto_plantilla_carta_verdad.svg").write_text(_gt_svg(sc), encoding="utf-8")
+    Image.fromarray(rgb).save(out / "photo_template_letter.jpg", quality=90)
+    (out / "photo_template_letter_truth.svg").write_text(_gt_svg(sc), encoding="utf-8")
 
     pcs = [translate(g, 25, 30) for g in default_pieces()]
     sc = Scene(paper_mm=(215.9, 279.4), pieces=pcs, square=((160.0, 200.0), 20.0, 0.5), text=[((40.0, 200.0), "M3 x2")], gaps_per_piece=2)
     rgb, _ = photo(sc, size=(3024, 4032), tilt=0.04, rot_deg=-2, fill=0.86, k1=-0.02, paper_density=18.0, seed=5)
-    Image.fromarray(rgb).save(out / "foto_cuadro_20mm.jpg", quality=90)
-    (out / "foto_cuadro_20mm_verdad.svg").write_text(_gt_svg(sc), encoding="utf-8")
-    print(f"Ejemplos escritos en {out.resolve()}")
+    Image.fromarray(rgb).save(out / "photo_square_20mm.jpg", quality=90)
+    (out / "photo_square_20mm_truth.svg").write_text(_gt_svg(sc), encoding="utf-8")
+    print(f"Examples written to {out.resolve()}")
 
 
 if __name__ == "__main__":  # pragma: no cover

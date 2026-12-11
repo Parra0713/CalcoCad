@@ -1,10 +1,10 @@
-"""Búsqueda de cuadros de calibración por rectas (robusta a cuadros superpuestos o cruzados) y
-medición subpíxel de un cuadro a partir de perfiles transversales a sus lados.
+"""Finding calibration squares from straight lines (robust to overlapping or crossed squares) and
+sub-pixel measurement of a square from profiles across its sides.
 
-Por qué rectas y no regiones: si dos cuadros se cruzan (o una línea atraviesa el cuadro), el interior
-queda partido en varias regiones y ninguna es un cuadrado. Las rectas de los lados, en cambio, siguen
-ahí: un cuadro es un par de rectas paralelas cruzado por otro par perpendicular, con los cuatro lados
-cubiertos de tinta entre las esquinas y sin continuar más allá de ellas.
+Why lines and not regions: if two squares cross (or a line runs through the square), the inside is
+split into several regions and none of them is a square. The lines of the sides, on the other hand,
+are still there: a square is a pair of parallel lines crossed by another perpendicular pair, with all
+four sides covered with ink between the corners and not continuing past them.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from scipy.ndimage import map_coordinates
 from skimage.morphology import skeletonize
 
 
-# --------------------------------------------------------------------------------------- utilidades
+# --------------------------------------------------------------------------------------- helpers
 def _unit(v):
     n = float(np.linalg.norm(v))
     return v / n if n > 1e-12 else v
@@ -32,7 +32,7 @@ def _intersect(c1, d1, c2, d2):
 
 
 def _angle_diff(a, b):
-    """Diferencia entre direcciones de recta (mod 180°), en grados."""
+    """Difference between line directions (mod 180°), in degrees."""
     d = abs(a - b) % 180.0
     return min(d, 180.0 - d)
 
@@ -67,9 +67,9 @@ def order_quad(q):
     return np.roll(q, -k, axis=0)
 
 
-# --------------------------------------------------------------------------------------- segmentos
+# --------------------------------------------------------------------------------------- segments
 def line_segments(ink: np.ndarray, w: float, min_len: float) -> list[dict]:
-    """Segmentos rectos del esqueleto de la tinta: (centro, dirección, t0, t1, residuo)."""
+    """Straight segments of the ink skeleton: (centre, direction, t0, t1, residual)."""
     sk = skeletonize(ink)
     ys, xs = np.nonzero(sk)
     if ys.size < 10:
@@ -131,7 +131,7 @@ def line_segments(ink: np.ndarray, w: float, min_len: float) -> list[dict]:
                 tt = (run - cc) @ dd
                 out.append({"c": cc, "d": dd, "t0": float(tt.min()), "t1": float(tt.max()), "res": res,
                             "th": math.degrees(math.atan2(dd[1], dd[0])) % 180.0})
-    # quitar duplicados (dos clusters que terminaron en la misma recta)
+    # remove duplicates (two clusters that ended on the same line)
     out.sort(key=lambda s_: -(s_["t1"] - s_["t0"]))
     uniq = []
     u_th, u_c, u_d, u_t = [], [], [], []
@@ -162,7 +162,7 @@ def line_segments(ink: np.ndarray, w: float, min_len: float) -> list[dict]:
     return uniq
 
 
-# --------------------------------------------------------------------------------------- cuadros
+# --------------------------------------------------------------------------------------- squares
 def _coverage(inkd: np.ndarray, a: np.ndarray, b: np.ndarray, step: float = 1.0) -> float:
     L = float(np.linalg.norm(b - a))
     n = max(4, int(L / step))
@@ -179,8 +179,8 @@ def _coverage(inkd: np.ndarray, a: np.ndarray, b: np.ndarray, step: float = 1.0)
 
 def find_squares(ink: np.ndarray, w: float, min_side: float, max_side: float, max_aspect: float = 1.45,
                  max_segments: int = 70) -> list[dict]:
-    """Cuadros (cuadriláteros casi cuadrados) formados por rectas de tinta. Devuelve candidatos con su
-    cuadrilátero aproximado sobre el eje del trazo y un puntaje en [0, 1]."""
+    """Squares (almost square quadrilaterals) formed by lines of ink. Returns candidates with their
+    approximate quadrilateral on the stroke centre line and a score in [0, 1]."""
     segs = line_segments(ink, w, max(8.0, 0.35 * min_side))
     segs = sorted(segs, key=lambda s_: -(s_["t1"] - s_["t0"]))[:max_segments]
     if len(segs) < 4:
@@ -197,7 +197,7 @@ def find_squares(ink: np.ndarray, w: float, min_side: float, max_side: float, ma
             s = abs((B["c"] - A["c"]) @ nA)
             if s < min_side or s > max_side:
                 continue
-            # solapamiento de las proyecciones a lo largo de A
+            # overlap of the projections along A
             b0, b1 = sorted([((B["c"] + B["d"] * B["t0"]) - A["c"]) @ A["d"], ((B["c"] + B["d"] * B["t1"]) - A["c"]) @ A["d"]])
             ov = min(A["t1"], b1) - max(A["t0"], b0)
             if ov < 0.5 * s:
@@ -231,7 +231,7 @@ def find_squares(ink: np.ndarray, w: float, min_side: float, max_side: float, ma
             cov = [_coverage(inkd, q[t], q[(t + 1) % 4]) for t in range(4)]
             if min(cov) < 0.8:
                 continue
-            # prolongación de cada lado más allá de sus esquinas: un cuadro no continúa
+            # extension of each side past its corners: a square does not continue
             ext = []
             for t in range(4):
                 a, b = q[t], q[(t + 1) % 4]
@@ -253,7 +253,7 @@ def find_squares(ink: np.ndarray, w: float, min_side: float, max_side: float, ma
             score = float(np.mean(cov) * (1 - np.mean(ext)) * (1 - dev / 90.0) * min(r, 1 / r) ** 0.5
                           * math.exp(-straight / max(0.5 * w, 0.6)))
             out.append({"quad": q, "score": score, "cov": float(min(cov)), "ext": float(max(ext)), "side": float(np.mean(sides))})
-    # sin duplicados: esquinas casi iguales
+    # no duplicates: corners almost equal
     out.sort(key=lambda c: -c["score"])
     keep = []
     for c in out:
@@ -263,7 +263,7 @@ def find_squares(ink: np.ndarray, w: float, min_side: float, max_side: float, ma
 
 
 def side_distance(quad: np.ndarray, p) -> float:
-    """Distancia mínima de un punto a los lados del cuadrilátero."""
+    """Smallest distance from a point to the sides of the quadrilateral."""
     p = np.asarray(p, float)
     best = 1e18
     for t in range(4):
@@ -275,12 +275,12 @@ def side_distance(quad: np.ndarray, p) -> float:
     return best
 
 
-# --------------------------------------------------------------------------------------- medición
+# --------------------------------------------------------------------------------------- measurement
 def measure_quad(Dn: np.ndarray, quad: np.ndarray, w: float, off=(0.0, 0.0)) -> dict | None:
-    """Mide con precisión subpíxel un cuadro dado su cuadrilátero aproximado (sobre el eje del trazo):
-    en cada lado, perfiles transversales localizan los dos bordes del trazo (cruce de media altura);
-    se ajustan rectas robustas a los bordes interior y exterior, y las esquinas son intersecciones.
-    Las muestras donde el trazo se ensancha (un cruce con otra línea, texto) se descartan."""
+    """Measure a square with sub-pixel accuracy from its approximate quadrilateral (on the stroke centre
+    line): on each side, cross profiles locate both edges of the stroke (half-height crossing); robust
+    lines are fitted to the inner and outer edges, and the corners are their intersections.
+    Samples where the stroke widens (a crossing with another line, text) are dropped."""
     q = order_quad(np.asarray(quad, float) - np.asarray(off, float))
     cen = q.mean(0)
     half = 1.6 * w + 3.0
@@ -292,7 +292,7 @@ def measure_quad(Dn: np.ndarray, quad: np.ndarray, w: float, off=(0.0, 0.0)) -> 
         u = (b - a) / L
         n = np.array([-u[1], u[0]])
         if np.dot(cen - a, n) > 0:
-            n = -n  # n apunta hacia afuera del cuadro
+            n = -n  # n points out of the square
         ts = np.linspace(0.12, 0.88, int(np.clip(L * 0.76, 12, 240)))
         base = a[None] + ts[:, None] * (b - a)[None]
         Q = base[:, None, :] + offs[None, :, None] * n[None, None, :]
@@ -313,7 +313,7 @@ def measure_quad(Dn: np.ndarray, quad: np.ndarray, w: float, off=(0.0, 0.0)) -> 
             while hi < len(offs) - 1 and row[hi + 1]:
                 hi += 1
             if lo == 0 or hi == len(offs) - 1:
-                continue  # el trazo no termina dentro de la ventana: cruce u otra línea pegada
+                continue  # the stroke does not end inside the window: a crossing or another line touching it
             p = prof[i]
             ti = offs[lo - 1] + (0.5 - p[lo - 1]) / max(p[lo] - p[lo - 1], 1e-6) * 0.25
             to = offs[hi] + (p[hi] - 0.5) / max(p[hi] - p[hi + 1], 1e-6) * 0.25
@@ -351,14 +351,14 @@ def measure_quad(Dn: np.ndarray, quad: np.ndarray, w: float, off=(0.0, 0.0)) -> 
     if qi is None or qo is None or qe is None:
         return None
     if np.max(np.linalg.norm(qe - q, axis=1)) > 3 * w + 4:
-        return None  # la medición se fue lejos de la aproximación: algo no cuadra
+        return None  # the measurement went far from the approximation: something does not fit
     o = np.asarray(off, float)
     straight = max(l[2] for l in inner_lines + outer_lines)
     side = float(np.mean([np.linalg.norm(qe[(t + 1) % 4] - qe[t]) for t in range(4)]))
     return {
-        "eje": qe + o, "interior": qi + o, "exterior": qo + o,
-        "lado_px": side, "grosor_px": float(np.median(widths_all)), "rectitud_px": float(straight),
-        "puntos_lado": int(min(npts)), "ref": tuple(qe.mean(0) + o),
+        "centerline": qe + o, "interior": qi + o, "exterior": qo + o,
+        "side_px": side, "stroke_width_px": float(np.median(widths_all)), "straightness_px": float(straight),
+        "side_points": int(min(npts)), "ref": tuple(qe.mean(0) + o),
         "sigma_corner_px": float(straight / math.sqrt(max(min(npts), 1)) * 2.0 + 0.05),
-        "trazo_px": tuple(((qe[0] + qe[1]) / 2) + o),
+        "stroke_px": tuple(((qe[0] + qe[1]) / 2) + o),
     }

@@ -1,4 +1,4 @@
-name: Pruebas
+name: Tests
 
 on:
   push:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Instalar dependencias
+      - name: Install dependencies
         run: uv sync --frozen
-      - name: Correr pruebas
+      - name: Run tests
         run: uv run --frozen pytest -q
