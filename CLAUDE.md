@@ -12,14 +12,14 @@ inglés como ya están). Los mensajes al usuario dicen qué hacer, no cómo func
 
 ```bash
 uv sync                      # instala dependencias (Python 3.12, ver .python-version)
-uv run calco                 # servidor en http://127.0.0.1:8765 y abre el navegador (--puerto, --sin-navegador)
+uv run calco                 # servidor en http://127.0.0.1:8765 y abre el navegador (--port, --no-browser)
 uv run pytest -q             # 78 pruebas, ~2.5 min en 2 núcleos
-uv run pytest -q tests/test_varios_objetos.py      # un archivo
+uv run pytest -q tests/test_multiple_objects.py      # un archivo
 uv run pytest -q -k porous                          # por nombre
-uv run python -m calco.synth --salida ejemplos      # regenerar ejemplos sintéticos con verdad terreno
+uv run python -m calco.synth --output examples      # regenerar ejemplos sintéticos con verdad terreno
 ```
 
-- En Windows se arranca con `iniciar.bat`, que pone `UV_PROJECT_ENVIRONMENT=%LOCALAPPDATA%\CalcoCAD\venv`
+- En Windows se arranca con `start.bat`, que pone `UV_PROJECT_ENVIRONMENT=%LOCALAPPDATA%\CalcoCAD\venv`
   (si la carpeta del proyecto está en una carpeta sincronizada, el venv NO debe vivir dentro). No crees
   `.venv` dentro del proyecto en Windows.
 - `uv run --frozen`: si cambias dependencias, actualiza `uv.lock` (`uv lock`). La versión vive en
@@ -96,8 +96,8 @@ deslizador) y, si la vista previa reduce mucho, a resolución completa en recort
 - `tests/conftest.py` tiene fixtures de escenas sintéticas (`scan300`, `scan200`, `photo_markers`,
   `photo_square_tilt`, `scan_square`, `hard_photo`). `tests/helpers.py`: `match` (IoU), `deviation`
   (Hausdorff en mm), `rigid_register`.
-- Fotos reales en `ejemplos/reales/` (las pruebas hacen `skip` si faltan). Un caso real nuevo que falle →
-  agrégalo ahí con su prueba en `tests/test_varios_objetos.py` o `tests/test_real_cases.py`, y si se puede,
+- Fotos reales en `examples/reales/` (las pruebas hacen `skip` si faltan). Un caso real nuevo que falle →
+  agrégalo ahí con su prueba en `tests/test_multiple_objects.py` o `tests/test_real_cases.py`, y si se puede,
   una réplica sintética con verdad terreno (`synth.Scene`: `faint_pieces`, `porosity`, `gap_len_mm`, ...).
 - Criterios del documento original que las pruebas vigilan: desviación ≤ 0.15 mm a 300 dpi, ≤ 0.3 mm en
   foto con plantilla, error de escala < 0.5 %, cuadro/marcadores/texto nunca como piezas, holgura en la
@@ -110,7 +110,7 @@ deslizador) y, si la vista previa reduce mucho, a resolución completa en recort
 ```python
 from calco import imaging, pipeline
 from calco.calib.core import from_two_points
-img = imaging.load_image("ejemplos/reales/xxx.jpg")
+img = imaging.load_image("examples/reales/xxx.jpg")
 S = pipeline.Session(img)
 S.set_calibration(from_two_points((0, 0), (100, 0), 10.0, img.gray.shape))  # escala ficticia si no hay referencia
 for res in ("preview", "full"):
@@ -122,7 +122,7 @@ for res in ("preview", "full"):
 Compara SIEMPRE vista previa contra completa; dibuja `contact_px` (rojo) y `rebuilt_px` (ámbar) sobre la
 imagen para ver qué pasó. Si hay muchos tramos ámbar en un trazo sano, algo está mal (no es "normal").
 
-## Sobre las fotos de `ejemplos/reales/`
+## Sobre las fotos de `examples/reales/`
 
 - Escaneo a ≈730 dpi sin DPI en el archivo, la misma hoja con filtro de alto contraste y dos fotos de celular.
 - El cuadro dibujado en esas hojas mide ≈40 mm (no los 20 mm por defecto): para calibrar con él hay que

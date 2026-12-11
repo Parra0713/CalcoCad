@@ -7,11 +7,11 @@ de instalación y uso en inglés.
 
 1. Descarga el proyecto (`git clone https://github.com/Parra0713/CalcoCad.git` o *Code → Download ZIP*
    en GitHub) y déjalo en cualquier carpeta, por ejemplo `Documentos\CalcoCad`.
-2. Haz doble clic en **`iniciar.bat`**.
+2. Haz doble clic en **`start.bat`**.
    - La primera vez instala [uv](https://docs.astral.sh/uv/) (gestor de Python, no necesita nada previo),
      descarga Python 3.12 y las librerías. Tarda unos minutos y necesita internet **solo esa vez**.
    - Después abre el navegador en `http://127.0.0.1:8765/`. Cierra la ventana negra para salir.
-3. Si `iniciar.bat` no puede instalar uv (antivirus, política de la empresa), instálalo a mano y vuelve
+3. Si `start.bat` no puede instalar uv (antivirus, política de la empresa), instálalo a mano y vuelve
    al paso 2:
    ```
    winget install --id=astral-sh.uv -e
@@ -22,7 +22,7 @@ OneDrive (o el Escritorio sincronizado) no intenta subir cientos de MB de librer
 anterior, puedes borrar la carpeta `.venv` que quedó dentro del proyecto.
 
 Desde una terminal, en la carpeta del proyecto, también funciona `uv run calco`
-(opciones: `--puerto 9000`, `--sin-navegador`). En Linux o macOS: `./iniciar.sh`.
+(opciones: `--port 9000`, `--no-browser`). En Linux o macOS: `./start.sh`.
 
 El servidor solo escucha en `127.0.0.1`: nadie en tu red puede conectarse.
 
@@ -67,7 +67,7 @@ Atajos: rueda = zoom, arrastrar = mover, `L` lupa (con `+`/`−` cambia 6×–10
 | 3 | **4 esquinas** con lupa y ajuste subpíxel | El cuadro no se detecta | Escala y perspectiva del cuadro |
 | 4 | **2 puntos** y su distancia real | No hay cuadro | Solo escala |
 
-- **Plantilla**: está en la carpeta `plantillas/` y también se descarga desde la app. Imprímela al **100 %** (desactiva "Ajustar a la página") y comprueba con calibre que la
+- **Plantilla**: está en la carpeta `templates/` y también se descarga desde la app. Imprímela al **100 %** (desactiva "Ajustar a la página") y comprueba con calibre que la
   regla impresa mide 100.0 mm. La app detecta qué plantilla es por los identificadores de los marcadores.
 - **Cuadro**: el lado se mide sobre el **eje del trazo** por defecto, lo que cancela el grosor del lápiz.
   Si mediste otro borde con calibre, elige "borde interior" o "borde exterior".
@@ -116,7 +116,7 @@ de 0.4 mm). Orden de aplicación: contorno de contacto → agujeros insertados �
 **Sesgo del lápiz**: calca una moneda o un bloque calibrado, usa *Medir con un objeto conocido*, haz clic
 dentro de su calco y escribe la medida real. La app guarda cuánto más grande (o chico) sale tu calco por
 lado y lo compensa en adelante. Se puede activar, desactivar y reiniciar. El perfil se guarda en
-`%APPDATA%\CalcoCAD\perfil_lapiz.json`.
+`%APPDATA%\CalcoCAD\pencil_profile.json`.
 
 **Esquinas**: se detectan por ángulo de giro a dos escalas (un redondeo real no se confunde con una
 esquina). Las esquinas que la punta del lápiz redondea se reconstruyen intersectando los lados rectos.
@@ -143,7 +143,7 @@ original para que puedas comparar con el calco. Cómo se decide el giro, en orde
 - *Lado largo horizontal* además gira 90° si la pieza queda más alta que ancha.
 - Si al enderezar dos piezas llegaran a tocarse, se reacomodan en fila con 5 mm entre ellas. El informe
   lo avisa.
-- El informe de verificación (`informe.txt` / `informe.json`) incluye por pieza el giro, el criterio usado,
+- El informe de verificación (`report.txt` / `report.json`) incluye por pieza el giro, el criterio usado,
   los lados rectos que lo decidieron y la caja exportada.
 - Precisión del giro en las pruebas: ±0.01° en figuras sintéticas con ruido y ±0.15° de punta a punta
   sobre un escaneo a 300 dpi con piezas dibujadas giradas.
@@ -160,7 +160,7 @@ original para que puedas comparar con el calco. Cómo se decide el giro, en orde
 **Importante:** la importación en OrcaSlicer, Fusion 360 y FreeCAD no está automatizada en las pruebas.
 Esta tabla sale de la documentación de cada programa y de foros de usuarios, y los archivos se validan
 con `ezdxf` y con un lector de XML. Para confirmarlo en tu equipo hay un archivo de prueba en
-`ejemplos/prueba_importacion/`: un **cuadrado de 50 mm con un agujero de 10 mm**. Impórtalo y mide.
+`examples/import_test/`: un **cuadrado de 50 mm con un agujero de 10 mm**. Impórtalo y mide.
 
 Detalles de los archivos:
 
@@ -247,7 +247,7 @@ Las cifras anteriores miden el software. El resultado real suma:
 
 ## 9. Arquitectura
 
-1. `iniciar.bat` instala lo necesario la primera vez, levanta el servidor y abre el navegador.
+1. `start.bat` instala lo necesario la primera vez, levanta el servidor y abre el navegador.
 2. `server.py` (FastAPI) mantiene las sesiones en memoria; las imágenes no salen del PC.
 3. `pipeline.py`: etapas con caché: normalización → segmentación → unión de huecos → topología →
    contorno de contacto → geometría en mm.
@@ -278,7 +278,7 @@ src/calco/
   profile.py      perfil de sesgo del lápiz
   server.py       API local
   static/         interfaz
-  synth.py        generador sintético (python -m calco.synth --salida carpeta)
+  synth.py        generador sintético (python -m calco.synth --output carpeta)
 ```
 
 ## 10. Pruebas
@@ -291,13 +291,13 @@ uv run pytest
 a 3 con snap, modos y holgura, la API, y los casos de fotos reales que fallaron en la versión 1.0
 (`tests/test_real_cases.py`), más el enderezado al exportar (`tests/test_straighten.py`) y varios
 objetos con trazos de intensidad distinta, grafito poroso a 600 dpi y contornos abiertos cerrados con un
-clic (`tests/test_varios_objetos.py`, que usa también las fotos reales de `ejemplos/reales/`). Cubren los objetivos de precisión: desviación ≤ 0.15 mm a
+clic (`tests/test_multiple_objects.py`, que usa también las fotos reales de `examples/reales/`). Cubren los objetivos de precisión: desviación ≤ 0.15 mm a
 300 dpi y ≤ 0.3 mm en fotos con plantilla, error de escala < 0.5 %, el cuadro y los marcadores y el texto
 nunca como piezas, dirección de la holgura en exteriores y agujeros, contornos abiertos siempre avisados,
 y tiempo de respuesta de los deslizadores. El umbral de tiempo de la prueba es 300 ms para no fallar en
 equipos lentos; los tiempos medidos están en la sección 7.
 
-Para regenerar los ejemplos (con su verdad terreno en SVG): `uv run python -m calco.synth --salida ejemplos`.
+Para regenerar los ejemplos (con su verdad terreno en SVG): `uv run python -m calco.synth --output examples`.
 
 ## 11. Decisiones de diseño
 
@@ -314,7 +314,7 @@ Para regenerar los ejemplos (con su verdad terreno en SVG): `uv run python -m ca
 
 ## 12. Limitaciones conocidas
 
-- **Pocas fotos reales probadas** (las de `ejemplos/reales/` más las sintéticas). El grafito real (brillo, papel arrugado) puede
+- **Pocas fotos reales probadas** (las de `examples/reales/` más las sintéticas). El grafito real (brillo, papel arrugado) puede
   requerir ajustar la sensibilidad. Si algo falla con tus fotos, el informe de verificación ayuda a ver
   por qué.
 - **Tachaduras o sombras encima del trazo**: si una zona oscura tapa parte del contorno, ese tramo no

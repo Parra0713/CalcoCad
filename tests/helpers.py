@@ -1,4 +1,4 @@
-"""Utilidades de prueba: comparación contra verdad terreno y registro rígido."""
+"""Test helpers: comparison against ground truth and rigid registration."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def match(pieces_polys: list[Polygon], gt: Polygon):
 
 
 def deviation(poly: Polygon, gt: Polygon) -> dict:
-    """Desviación simétrica del contorno (mm): máxima (Hausdorff), media y p99."""
+    """Symmetric outline deviation (mm): maximum (Hausdorff), mean and p99."""
     a = boundary_points(gt)
     b = boundary_points(poly)
     d1 = shapely.distance(shapely.points(a), poly.boundary)
@@ -43,8 +43,8 @@ def all_polys(result) -> list[Polygon]:
 
 
 def rigid_register(src: list[Polygon], dst: list[Polygon], scale_free: bool = False):
-    """Alinea `src` con `dst` (rotación + traslación, opcionalmente escala) usando los centroides de
-    las piezas emparejadas por área. Devuelve (polígonos transformados, escala estimada)."""
+    """Align `src` with `dst` (rotation + translation, optionally scale) using the centroids of the
+    parts paired by area. Returns (transformed polygons, estimated scale)."""
     pairs = []
     for g in dst:
         cand = sorted(src, key=lambda p: abs(p.area - g.area) / g.area)

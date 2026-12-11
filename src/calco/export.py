@@ -1,15 +1,15 @@
-"""Exportación a SVG (unidades de usuario = mm) y DXF (unidades declaradas en mm).
+"""Export to SVG (user units = mm) and DXF (units declared as mm).
 
 SVG
-  - width/height en mm y viewBox con las mismas cifras → 1 unidad de usuario = 1 mm.
-  - Origen: esquina superior izquierda del dibujo, eje Y hacia abajo (convención SVG).
-  - Una <path> cerrada por pieza, fill-rule="evenodd", relleno sólido sin trazo.
+  - width/height in mm and a viewBox with the same figures → 1 user unit = 1 mm.
+  - Origin: top left corner of the drawing, Y axis pointing down (SVG convention).
+  - One closed <path> per part, fill-rule="evenodd", solid fill without stroke.
 DXF
-  - $INSUNITS = 4 (mm), $MEASUREMENT = 1 (métrico).
-  - Origen: esquina inferior izquierda del dibujo, eje Y hacia arriba (convención CAD).
-    El dibujo se ve igual que en el SVG (no queda espejado).
-  - Por defecto LWPOLYLINE cerrada (rectas y arcos exactos con "bulge", Bézier aplanadas a 0.005 mm).
-    Opción "spline": cada tramo como LINE / ARC / SPLINE con extremos coincidentes.
+  - $INSUNITS = 4 (mm), $MEASUREMENT = 1 (metric).
+  - Origin: bottom left corner of the drawing, Y axis pointing up (CAD convention).
+    The drawing looks the same as the SVG (it is not mirrored).
+  - By default a closed LWPOLYLINE (exact lines and arcs with "bulge", Bézier curves flattened to 0.005 mm).
+    "spline" option: each section as LINE / ARC / SPLINE with matching ends.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def svg_path_d(rings: list[list[tuple]], fr: Frame) -> str:
             elif s[0] == "A":
                 d = _arc_sweep(s)
                 large = 1 if abs(d) > math.pi else 0
-                sweep = 1 if d > 0 else 0  # en Y-abajo, ángulo creciente = sweep 1
+                sweep = 1 if d > 0 else 0  # with Y down, increasing angle = sweep 1
                 x, y = fr.svg(s[2])
                 parts.append(f"A{_f(s[4])} {_f(s[4])} 0 {large} {sweep} {_f(x)} {_f(y)}")
             else:
@@ -132,7 +132,7 @@ def _xml(s: str) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def to_dxf(pieces: list[FinalPiece], style: str = "polilinea", meta: dict | None = None) -> bytes:
+def to_dxf(pieces: list[FinalPiece], style: str = "polyline", meta: dict | None = None) -> bytes:
     import ezdxf
     from ezdxf.math import Bezier4P, Vec3, bezier_to_bspline
 
@@ -171,7 +171,7 @@ def _lwpoly_points(segs, fr: Frame):
             pts.append((x, y, 0.0))
         elif s[0] == "A":
             d = _arc_sweep(s)
-            # Al invertir Y el sentido se invierte: ángulo creciente en Y-abajo = horario en Y-arriba.
+            # Flipping Y flips the direction: increasing angle with Y down = clockwise with Y up.
             bulge = -math.tan(d / 4.0)
             pts.append((x, y, bulge))
         else:
@@ -211,7 +211,7 @@ def _dxf_entities(msp, segs, fr: Frame, attribs, Bezier4P, Vec3, bezier_to_bspli
             ang0 = math.degrees(math.atan2(a0[1] - c[1], a0[0] - c[0]))
             ang1 = math.degrees(math.atan2(a1[1] - c[1], a1[0] - c[0]))
             d = _arc_sweep(s)
-            if d > 0:  # creciente en Y-abajo → horario en Y-arriba: ARC (siempre antihorario) de a1 a a0
+            if d > 0:  # increasing with Y down → clockwise with Y up: ARC (always counterclockwise) from a1 to a0
                 msp.add_arc(c, s[4], ang1, ang0, dxfattribs=attribs)
             else:
                 msp.add_arc(c, s[4], ang0, ang1, dxfattribs=attribs)

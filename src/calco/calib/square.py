@@ -1,13 +1,13 @@
-"""Niveles 1, 2 y 3: cuadro de calibración (marco hueco cuadrado de lado conocido, 20 mm por defecto).
+"""Levels 1, 2 and 3: calibration square (hollow square frame of known side, 20 mm by default).
 
-Medición (común a los tres niveles): se ajustan rectas subpíxel a los bordes interior y exterior de
-cada lado del marco. La convención por defecto mide el lado sobre el EJE del trazo (promedio de los
-bordes), que cancela el error simétrico del grosor; se puede elegir borde interior o exterior.
+Measurement (shared by the three levels): sub-pixel lines are fitted to the inner and outer edges of
+each side of the frame. The default convention measures the side on the stroke CENTRE LINE (mean of
+both edges), which cancels the symmetric error of the stroke width; the inner or outer edge can be chosen.
 
-Perspectiva: un cuadro pequeño fija bien la escala local pero mal la perspectiva global. Se estima la
-homografía y, por Monte Carlo con el ruido observado de las rectas, se decide si el término
-proyectivo es significativo; si no lo es se usa una afinidad (más estable). Si la zona de las piezas
-queda lejos del cuadro y la foto está inclinada, se avisa y se sugiere la plantilla con marcadores.
+Perspective: a small square fixes the local scale well but the global perspective poorly. The
+homography is estimated and, by Monte Carlo with the observed noise of the lines, the projective term
+is tested for significance; if it is not significant an affine map is used (more stable). If the parts
+are far from the square and the photo is tilted, a warning suggests the marker template.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from ..normalize import normalize
 from . import quadfind as QF
 from .core import Calibration, apply_h
 
-# ------------------------------------------------------------------------------------------ utilidades
+# ------------------------------------------------------------------------------------------ helpers
 
 
 def _fit_line(P):
@@ -67,7 +67,7 @@ def _order_quad(q):
 
 
 def _side_lines(points: np.ndarray, quad: np.ndarray, trim: float = 0.15):
-    """Asigna puntos de borde a los 4 lados del cuadrilátero aproximado y ajusta una recta por lado."""
+    """Assign edge points to the 4 sides of the approximate quadrilateral and fit a line per side."""
     lines = []
     for i in range(4):
         a, b = quad[i], quad[(i + 1) % 4]
@@ -109,23 +109,23 @@ def _quad_ok(q, min_aspect=0.6, angle_tol=35.0) -> tuple[bool, float]:
     return True, float(aspect * (1 - dev / 90.0))
 
 
-# ------------------------------------------------------------------------------------------ medición
+# ------------------------------------------------------------------------------------------ measurement
 
 
 def measure_square(gray: np.ndarray, ref_px, sensitivity: float = 0.6, roi: int | None = None, w_hint: float | None = None,
                    min_side: float | None = None):
-    """Mide el cuadro de calibración señalado por `ref_px`: un punto sobre su trazo (clic del nivel 2)
-    o dentro de su interior. Trabaja en recortes crecientes a resolución completa.
+    """Measure the calibration square pointed at by `ref_px`: a point on its stroke (level 2 click)
+    or inside it. Works on growing crops at full resolution.
 
-    Primero busca cuadros por rectas (funciona aunque haya cuadros superpuestos o líneas que lo crucen)
-    y, si no encuentra, por la región interior. Devuelve un dict con los cuadriláteros (eje, interior,
-    exterior) en px completos y medidas de calidad, o None."""
+    It first looks for squares made of lines (works even with overlapping squares or lines crossing it)
+    and, if none is found, by the inner region. Returns a dict with the quadrilaterals (centre line,
+    inner, outer) in full-image px and quality figures, or None."""
     h, w = gray.shape
     x, y = float(ref_px[0]), float(ref_px[1])
     sizes = [roi] if roi else [160, 320, 640, 1280, 2400]
     prev_R = 0
     for R in sizes:
-        # si el cuadro hubiera cabido en el recorte anterior ya se habría encontrado: su lado es mayor
+        # if the square had fit in the previous crop it would have been found already: its side is larger
         ms = max(min_side or 0.0, 0.9 * prev_R)
         prev_R = R
         x0, y0 = int(max(0, x - R)), int(max(0, y - R))
@@ -148,7 +148,7 @@ def measure_square(gray: np.ndarray, ref_px, sensitivity: float = 0.6, roi: int 
         border = set(np.unique(np.concatenate([lab_r[0], lab_r[-1], lab_r[:, 0], lab_r[:, -1]])).tolist())
         cand_labels = []
         if ink[ly, lx]:
-            # clic sobre el trazo: regiones encerradas vecinas del trazo
+            # click on the stroke: enclosed regions next to the stroke
             win = lab_r[max(0, ly - 12):ly + 13, max(0, lx - 12):lx + 13]
             cand_labels = [int(v) for v in np.unique(win) if v != 0 and int(v) not in border]
         else:
@@ -161,12 +161,12 @@ def measure_square(gray: np.ndarray, ref_px, sensitivity: float = 0.6, roi: int 
                 best = res
         if best is not None:
             return best
-        # si la región toca el borde del recorte, ampliar
+        # if the region touches the crop edge, enlarge
     return None
 
 
 def _measure_by_lines(Dn, ink, off, p_local, w, min_side=0.0):
-    """Cuadro por rectas que pasa por `p_local` (sobre el trazo) o que lo contiene."""
+    """Square made of lines that passes through `p_local` (on the stroke) or contains it."""
     hh, ww_ = ink.shape
     cands = QF.find_squares(ink, w, min_side=max(12.0, 4.0 * w, min_side), max_side=0.98 * min(hh, ww_))
     if not cands:
@@ -188,12 +188,12 @@ def _measure_by_lines(Dn, ink, off, p_local, w, min_side=0.0):
     res = QF.measure_quad(Dn, c["quad"] + o, w, off=o)
     if res is None:
         return None
-    res["score"] = float(c["score"] * math.exp(-res["rectitud_px"] / max(0.35 * res["grosor_px"], 0.25)))
+    res["score"] = float(c["score"] * math.exp(-res["straightness_px"] / max(0.35 * res["stroke_width_px"], 0.25)))
     return res
 
 
 def measure_quad_full(gray: np.ndarray, quad_full: np.ndarray, w: float) -> dict | None:
-    """Mide un cuadro (cuadrilátero aproximado en px completos) en un recorte a resolución completa."""
+    """Measure a square (approximate quadrilateral in full-image px) on a full-resolution crop."""
     q = np.asarray(quad_full, float)
     m = 3 * w + 12
     H, W = gray.shape
@@ -228,7 +228,7 @@ def _measure_region(Dn, ink, lab_r, lab, off):
     q_in = _quad_from_lines(inner_lines)
     if q_in is None:
         return None
-    # anillo: tinta pegada al borde de la región; borde exterior del anillo
+    # ring: ink next to the region edge; outer edge of the ring
     n_k, lab_k = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
     yy, xx = int(c[0, 1]), int(c[0, 0])
     ring = 0
@@ -244,23 +244,23 @@ def _measure_region(Dn, ink, lab_r, lab, off):
     if not oc:
         return None
     oc = max(oc, key=len).reshape(-1, 2).astype(float)
-    # el anillo no debe tocar el borde del recorte
+    # the ring must not touch the crop edge
     if oc[:, 0].min() <= 1 or oc[:, 1].min() <= 1 or oc[:, 0].max() >= ink.shape[1] - 2 or oc[:, 1].max() >= ink.shape[0] - 2:
         return None
     outer_pts = curves.refine_edge(oc, Dn, lab_k, ring, region_is_ink=True)
-    # quad exterior aproximado: escalar el interior hacia afuera con el grosor medio
+    # approximate outer quad: scale the inner one outwards by the mean stroke width
     q0o = cv2.approxPolyDP(oc.astype(np.float32).reshape(-1, 1, 2), 0.04 * cv2.arcLength(oc.astype(np.float32).reshape(-1, 1, 2), True), True).reshape(-1, 2)
     if len(q0o) != 4:
         return None
     q0o = _order_quad(q0o.astype(float))
-    # el anillo debe ser un marco de grosor parejo: área de tinta ≈ perímetro × grosor
+    # the ring must be a frame of even width: ink area ≈ perimeter × width
     outer_lines = _side_lines(outer_pts, q0o)
     if outer_lines is None:
         return None
     q_out = _quad_from_lines(outer_lines)
     if q_out is None:
         return None
-    # emparejar orden: la esquina exterior más cercana a cada interior
+    # match the order: the outer corner closest to each inner one
     d = np.linalg.norm(q_out[:, None] - q_in[None], axis=2)
     perm = [int(np.argmin(d[:, j])) for j in range(4)]
     if len(set(perm)) != 4:
@@ -269,7 +269,7 @@ def _measure_region(Dn, ink, lab_r, lab, off):
     widths = [np.linalg.norm(q_out[i] - q_in[i]) for i in range(4)]
     side_in = np.mean([np.linalg.norm(q_in[(i + 1) % 4] - q_in[i]) for i in range(4)])
     if max(widths) > 0.4 * side_in:
-        return None  # no es un marco delgado: probablemente una pieza
+        return None  # not a thin frame: probably a part
     ring_area = float(km.sum())
     w_est = ring_area / max(1.0, 4 * side_in)
     straight = max(l[2] for l in inner_lines + outer_lines)
@@ -281,19 +281,19 @@ def _measure_region(Dn, ink, lab_r, lab, off):
     score = float(shape_c * math.exp(-straight / max(0.35 * w_est, 0.25)))
     npts = min(l[3] for l in inner_lines + outer_lines)
     return {
-        "eje": q_c + off, "interior": q_in + off, "exterior": q_out + off,
-        "lado_px": float(side_in), "grosor_px": float(w_est), "rectitud_px": float(straight),
-        "puntos_lado": int(npts), "score": score, "ref": tuple(np.array(np.unravel_index(np.argmax(cv2.distanceTransform(m, cv2.DIST_L2, 5)), m.shape))[::-1] + off),
+        "centerline": q_c + off, "interior": q_in + off, "exterior": q_out + off,
+        "side_px": float(side_in), "stroke_width_px": float(w_est), "straightness_px": float(straight),
+        "side_points": int(npts), "score": score, "ref": tuple(np.array(np.unravel_index(np.argmax(cv2.distanceTransform(m, cv2.DIST_L2, 5)), m.shape))[::-1] + off),
         "sigma_corner_px": float(straight / math.sqrt(max(npts, 1)) * 2.0 + 0.05),
-        "trazo_px": tuple((q_c[0] + q_c[1]) / 2 + off),
+        "stroke_px": tuple((q_c[0] + q_c[1]) / 2 + off),
     }
 
 
-# ------------------------------------------------------------------------------------------ calibración
+# ------------------------------------------------------------------------------------------ calibration
 
 
 def _align_rotation(H: np.ndarray, at) -> np.ndarray:
-    """Gira el sistema mm para que el eje X de la imagen quede horizontal (no cambia la escala)."""
+    """Rotate the mm system so the image X axis stays horizontal (the scale does not change)."""
     p = np.array([at, [at[0] + 10.0, at[1]]])
     m = apply_h(H, p)
     v = m[1] - m[0]
@@ -304,12 +304,12 @@ def _align_rotation(H: np.ndarray, at) -> np.ndarray:
 
 def from_quad(quad_px: np.ndarray, side_mm: float, level: str, shape, roi_px: np.ndarray | None = None,
               sigma_corner_px: float = 0.35, n_iter: int = 300, seed: int = 0) -> Calibration:
-    """Calibración a partir de las 4 esquinas de un cuadrado de lado conocido."""
+    """Calibration from the 4 corners of a square of known side."""
     q = _order_quad(np.asarray(quad_px, float))
     dst = np.array([[0, 0], [side_mm, 0], [side_mm, side_mm], [0, side_mm]], float)
     Hp = cv2.getPerspectiveTransform(q.astype(np.float32), dst.astype(np.float32)).astype(float)
     A = cv2.getAffineTransform(q[:3].astype(np.float32), dst[:3].astype(np.float32))
-    # afín por mínimos cuadrados con las 4 esquinas
+    # least-squares affine map with the 4 corners
     X = np.hstack([q, np.ones((4, 1))])
     sol, *_ = np.linalg.lstsq(X, dst, rcond=None)
     Ha = np.vstack([sol.T, [0, 0, 1]])
@@ -328,7 +328,7 @@ def from_quad(quad_px: np.ndarray, side_mm: float, level: str, shape, roi_px: np
     persp_effect = float(np.max(np.abs(Lp - La) / La))
     rng = np.random.default_rng(seed)
     rel_p, rel_a, eff = [], [], []
-    # hipótesis nula: el mismo cuadro SIN perspectiva (proyección afín), con el ruido de esquinas observado
+    # null hypothesis: the same square WITHOUT perspective (affine projection), with the observed corner noise
     q_null = apply_h(np.linalg.inv(Ha), dst)
 
     def fit_pair(qq):
@@ -346,34 +346,34 @@ def from_quad(quad_px: np.ndarray, side_mm: float, level: str, shape, roi_px: np
         l0p, l0a = lengths(H0n), lengths(H0a)
         eff.append(np.max(np.abs(l0p - l0a) / l0a))
     noise_eff = float(np.percentile(eff, 95))
-    # Elección del modelo, calibrada con fotos sintéticas de inclinación conocida (0 a 5 %): el error de
-    # la afinidad crece con la perspectiva real, el de la homografía es el ruido extrapolado. La homografía
-    # gana en cuanto el efecto estimado supera ~0.6 veces el percentil 95 del ruido (que es conservador).
+    # Model choice, calibrated with synthetic photos of known tilt (0 to 5 %): the error of the affine map
+    # grows with the real perspective, the homography's is the extrapolated noise. The homography wins as
+    # soon as the estimated effect exceeds ~0.6 times the 95th percentile of the noise (which is conservative).
     use_proj = persp_effect > 0.6 * noise_eff
     H = Hp if use_proj else Ha
     sig = float(np.sqrt(np.mean(np.square(rel_p if use_proj else rel_a))))
     if not use_proj:
-        # La afinidad ignora la perspectiva real. Esta puede ser la estimada o cualquier valor que el ruido
-        # no deja distinguir (hasta noise_eff): ambas se suman a la incertidumbre.
+        # The affine map ignores the real perspective. It can be the estimated one or any value the noise does
+        # not let us tell apart (up to noise_eff): both are added to the uncertainty.
         sig = math.hypot(sig, math.hypot(persp_effect / 2, noise_eff / math.sqrt(12)))
     center = q.mean(0)
     H = _align_rotation(H, center)
     cal = Calibration(level=level, H=H, sigma_rel=max(sig, 5e-4), sigma_abs=0.02)
-    cal.details.update({"esquinas_px": q.tolist(), "lado_mm": side_mm, "modelo": "proyectivo" if use_proj else "afín",
-                        "efecto_perspectiva_pct": round(100 * persp_effect, 3), "umbral_ruido_pct": round(100 * noise_eff, 3),
-                        "centro_px": tuple(center)})
-    # ortogonalidad tras rectificar (con el modelo elegido)
+    cal.details.update({"corners_px": q.tolist(), "side_mm": side_mm, "model": "projective" if use_proj else "affine",
+                        "perspective_effect_pct": round(100 * persp_effect, 3), "noise_threshold_pct": round(100 * noise_eff, 3),
+                        "center_px": tuple(center)})
+    # orthogonality after rectifying (with the chosen model)
     r = apply_h(H, q)
     angs = []
     for i in range(4):
         u, v = r[(i - 1) % 4] - r[i], r[(i + 1) % 4] - r[i]
         angs.append(math.degrees(math.acos(np.clip(u @ v / (np.linalg.norm(u) * np.linalg.norm(v)), -1, 1))))
     sides = [np.linalg.norm(r[(i + 1) % 4] - r[i]) for i in range(4)]
-    cal.details["ortogonalidad_max_desv_grados"] = round(max(abs(a - 90) for a in angs), 3)
-    cal.details["relacion_lados"] = round(max(sides) / min(sides), 4)
+    cal.details["orthogonality_max_dev_deg"] = round(max(abs(a - 90) for a in angs), 3)
+    cal.details["side_ratio"] = round(max(sides) / min(sides), 4)
     side_px = np.mean([np.linalg.norm(q[(i + 1) % 4] - q[i]) for i in range(4)])
     dist_far = float(np.max(np.linalg.norm(roi - center, axis=1)))
-    cal.details["distancia_max_en_lados"] = round(dist_far / side_px, 2)
+    cal.details["max_side_distance"] = round(dist_far / side_px, 2)
     if persp_effect > 0.005 and dist_far > 3 * side_px:
         cal.warnings.append(msg("calib.warn.tilted", pct=f"{100 * persp_effect:.1f}", n=f"{dist_far / side_px:.0f}"))
     return cal
@@ -401,7 +401,7 @@ def _roi_from_session(session) -> np.ndarray | None:
 
 
 def find_candidates(session) -> list[dict]:
-    """Lazos de la vista previa con forma de marco cuadrado (sin medir aún)."""
+    """Preview loops shaped like a square frame (not measured yet)."""
     from .. import topology as tp
 
     topo = session.topo("preview")
@@ -422,12 +422,12 @@ def find_candidates(session) -> list[dict]:
         ok, sc = _quad_ok(_order_quad(ap.astype(float)), 0.6, 30)
         if not ok:
             continue
-        # rectangularidad: el área del lazo casi igual a la del cuadrilátero
+        # rectangularity: the loop area almost equal to the quadrilateral's
         fill = lp.area_px / max(cv2.contourArea(ap.astype(np.float32)), 1)
         if fill < 0.93:
             continue
         ref_full = (np.array(lp.ref) + 0.5) / session.f - 0.5
-        # recorte justo para contener el lazo y su trazo (a resolución completa)
+        # crop just large enough for the loop and its stroke (at full resolution)
         half = max(x1 - x0, y1 - y0) / session.f
         roi = int(half + 6 * session.width().median_px + 20)
         out.append({"loop_id": lp.id, "ref": tuple(ref_full), "score0": sc * fill, "roi": roi, "min_side": 0.6 * half})
@@ -435,11 +435,11 @@ def find_candidates(session) -> list[dict]:
 
 
 def auto_calibrate(session) -> Calibration | None:
-    """Nivel 1: busca y mide el cuadro automáticamente.
+    """Level 1: find and measure the square automatically.
 
-    Candidatos: cuadros por rectas en la vista previa (robusto a cuadros superpuestos) y lazos con
-    forma de cuadro. Todos se miden a resolución completa. Si hay más de un cuadro plausible no se
-    elige ninguno: se dejan en `session.square_candidates` para que el usuario indique cuál es."""
+    Candidates: squares made of lines in the preview (robust to overlapping squares) and loops shaped
+    like a square. All of them are measured at full resolution. If there is more than one plausible
+    square none is chosen: they are left in `session.square_candidates` for the user to pick."""
     w_full = session.width().median_px
     f = session.f
     measured = []
@@ -452,21 +452,21 @@ def auto_calibrate(session) -> Calibration | None:
             res = measure_quad_full(session.img.gray, q_full, w_full)
             if res is None:
                 continue
-            res["score"] = float(c["score"] * math.exp(-res["rectitud_px"] / max(0.35 * res["grosor_px"], 0.25)))
+            res["score"] = float(c["score"] * math.exp(-res["straightness_px"] / max(0.35 * res["stroke_width_px"], 0.25)))
             measured.append(res)
-    except Exception:  # pragma: no cover - la búsqueda por regiones sigue disponible
+    except Exception:  # pragma: no cover - the search by regions is still available
         pass
     for c in sorted(find_candidates(session), key=lambda d: -d["score0"])[:6]:
-        if any(cv2.pointPolygonTest(np.asarray(m_["eje"], np.float32).reshape(-1, 1, 2), (float(c["ref"][0]), float(c["ref"][1])), False) > 0
+        if any(cv2.pointPolygonTest(np.asarray(m_["centerline"], np.float32).reshape(-1, 1, 2), (float(c["ref"][0]), float(c["ref"][1])), False) > 0
                for m_ in measured):
-            continue  # ya medido por el camino de las rectas
+            continue  # already measured by the line path
         res = measure_square(session.img.gray, c["ref"], sensitivity=session.params.sensitivity, w_hint=w_full,
                              roi=c.get("roi"), min_side=c.get("min_side"))
         if res is None:
             continue
         res["score"] *= c["score0"]
         measured.append(res)
-    # Un cuadro cuyo interior es un agujero de una pieza (un agujero cuadrado calcado) no es referencia.
+    # A square whose inside is a hole of a part (a traced square hole) is not a reference.
     try:
         tp = session.topo("preview")
         keep = []
@@ -479,13 +479,13 @@ def auto_calibrate(session) -> Calibration | None:
         measured = keep
     except Exception:  # pragma: no cover
         pass
-    # sin duplicados (el mismo cuadro hallado por los dos caminos)
+    # no duplicates (the same square found by both paths)
     measured.sort(key=lambda r: -r["score"])
     uniq = []
     for r in measured:
         if r["score"] < 0.25:
             continue
-        if all(np.max(np.linalg.norm(np.asarray(r["eje"]) - np.asarray(u["eje"]), axis=1)) > 2 * w_full + 3 for u in uniq):
+        if all(np.max(np.linalg.norm(np.asarray(r["centerline"]) - np.asarray(u["centerline"]), axis=1)) > 2 * w_full + 3 for u in uniq):
             uniq.append(r)
     session.square_candidates = uniq
     if not uniq:
@@ -493,7 +493,7 @@ def auto_calibrate(session) -> Calibration | None:
     best = uniq[0]
     conf = float(np.clip(best["score"], 0, 1))
     if len(uniq) > 1 and uniq[1]["score"] > 0.6 * best["score"]:
-        return None  # dos cuadros igual de plausibles: que el usuario elija
+        return None  # two equally plausible squares: let the user choose
     cal = calibrate_from_measure(session, best, "auto")
     cal.confidence = conf
     return cal
@@ -501,23 +501,23 @@ def auto_calibrate(session) -> Calibration | None:
 
 def calibrate_from_measure(session, res: dict, level: str) -> Calibration:
     conv = session.params.square_convention
-    q = res.get(conv) if conv in ("eje", "interior", "exterior") else res["eje"]
+    q = res.get(conv) if conv in ("centerline", "interior", "exterior") else res["centerline"]
     roi = _roi_from_session(session)
     cal = from_quad(q, session.params.ref_size_mm, level, session.img.gray.shape, roi_px=roi,
                     sigma_corner_px=res.get("sigma_corner_px", 0.3))
     cal.calib_loop_ref = tuple(res["ref"])
-    cal.calib_stroke_px = tuple(res.get("trazo_px") or ((np.asarray(res["eje"])[0] + np.asarray(res["eje"])[1]) / 2))
-    cal.details.update({"convencion": conv, "grosor_marco_px": round(res["grosor_px"], 2),
-                        "rectitud_px": round(res["rectitud_px"], 3), "cuadros": {k: np.asarray(res[k]).tolist() for k in ("eje", "interior", "exterior")}})
+    cal.calib_stroke_px = tuple(res.get("stroke_px") or ((np.asarray(res["centerline"])[0] + np.asarray(res["centerline"])[1]) / 2))
+    cal.details.update({"convention": conv, "frame_width_px": round(res["stroke_width_px"], 2),
+                        "straightness_px": round(res["straightness_px"], 3), "squares": {k: np.asarray(res[k]).tolist() for k in ("centerline", "interior", "exterior")}})
     mpp = cal.mm_per_px()
     side_mm = session.params.ref_size_mm
-    if res["grosor_px"] * mpp > 0.08 * side_mm:
+    if res["stroke_width_px"] * mpp > 0.08 * side_mm:
         cal.warnings.append(msg("calib.warn.thick_square"))
     return cal
 
 
 def offset_quad(q: np.ndarray, d: float) -> np.ndarray:
-    """Desplaza cada lado del cuadrilátero `d` px hacia su centro (d < 0: hacia afuera)."""
+    """Move each side of the quadrilateral `d` px towards its centre (d < 0: outwards)."""
     q = np.asarray(q, float)
     c = q.mean(0)
     lines = []
@@ -539,7 +539,7 @@ def offset_quad(q: np.ndarray, d: float) -> np.ndarray:
 
 
 def snap_stroke(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | None = None) -> dict:
-    """Ajusta un clic al centro del trazo más cercano (subpíxel)."""
+    """Snap a click to the centre of the nearest stroke (sub-pixel)."""
     h, w = gray.shape
     R = int(r or max(12, 4 * w_hint))
     x0, y0 = int(max(0, x - R)), int(max(0, y - R))
@@ -565,7 +565,7 @@ def snap_stroke(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | No
 
 
 def snap_corner(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | None = None) -> dict:
-    """Esquina más cercana de un trazo (intersección de las dos rectas dominantes, sobre el eje)."""
+    """Nearest corner of a stroke (intersection of the two dominant lines, on the centre line)."""
     h, w = gray.shape
     R = int(r or max(20, 6 * w_hint))
     x0, y0 = int(max(0, x - R)), int(max(0, y - R))
@@ -604,7 +604,7 @@ def snap_corner(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | No
                 continue
             dd = d / np.linalg.norm(d)
             if abs(dd @ d1) > math.cos(math.radians(25)):
-                continue  # casi paralela: no forma esquina
+                continue  # almost parallel: no corner
             n = np.array([-dd[1], dd[0]])
             inl = np.abs((rest - rest[i]) @ n) < tol
             if best2 is None or inl.sum() > best2.sum():
@@ -616,8 +616,8 @@ def snap_corner(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | No
     X = _intersect(l1, l2)
     if X is None or np.hypot(X[0] + x0 - x, X[1] + y0 - y) > R:
         return {"x": x, "y": y, "snap": False}
-    # Refinamiento subpíxel: cada brazo se reajusta con todos sus píxeles ponderados por la oscuridad
-    # (la recta media del trazo), lejos de la esquina donde los brazos se mezclan.
+    # Sub-pixel refinement: each arm is refitted with all its pixels weighted by darkness
+    # (the stroke's centre line), away from the corner where the arms mix.
     ys, xs = np.nonzero(ink)
     Q = np.stack([xs, ys], 1).astype(float)
     wts = np.clip(nm.Dn[ys, xs], 0, 1.2)
@@ -642,7 +642,7 @@ def snap_corner(gray: np.ndarray, x: float, y: float, w_hint: float, r: int | No
 
 
 def snap_mark(gray: np.ndarray, x: float, y: float, w_hint: float) -> dict:
-    """Centro de una marca dibujada (cruz o punto) para insertar agujeros."""
+    """Centre of a drawn mark (cross or dot) for inserting holes."""
     c = snap_corner(gray, x, y, w_hint, r=int(max(15, 5 * w_hint)))
     if c["snap"]:
         return c

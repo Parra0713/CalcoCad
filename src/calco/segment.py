@@ -1,4 +1,4 @@
-"""Segmentación del trazo, grosor estimado y cierre de huecos (el lápiz se levanta)."""
+"""Stroke segmentation, estimated stroke width and gap closing (where the pencil lifted)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ _NB8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 
 def thresholds(sensitivity: float) -> tuple[float, float]:
-    """Sensibilidad en [0, 1] → (umbral bajo, umbral alto) sobre Dn. Ambos se mueven juntos."""
+    """Sensitivity in [0, 1] → (low threshold, high threshold) on Dn. Both move together."""
     s = float(np.clip(sensitivity, 0.0, 1.0))
     high = 0.72 - 0.42 * s  # s=0.5 → 0.51
     low = 0.42 * high  # s=0.5 → 0.21
@@ -21,7 +21,7 @@ def thresholds(sensitivity: float) -> tuple[float, float]:
 
 
 def hysteresis(Dn: np.ndarray, low: float, high: float) -> np.ndarray:
-    """Conserva los píxeles sobre `low` que estén conectados a algún píxel sobre `high`."""
+    """Keep the pixels above `low` that are connected to some pixel above `high`."""
     lowm = (Dn >= low).astype(np.uint8)
     n, lab = cv2.connectedComponents(lowm, connectivity=8)
     if n <= 1:
@@ -55,7 +55,7 @@ class StrokeWidth:
 
 
 def stroke_width(ink: np.ndarray, skel: np.ndarray | None = None) -> StrokeWidth:
-    """Grosor = 2·distancia al borde sobre el esqueleto (corrigiendo la discretización)."""
+    """Width = 2·distance to the edge on the skeleton (correcting for discretisation)."""
     if not ink.any():
         return StrokeWidth(2.0, 2.0, 2.0, 2.0, 0)
     if skel is None:
@@ -74,26 +74,26 @@ def stroke_width(ink: np.ndarray, skel: np.ndarray | None = None) -> StrokeWidth
 class Bridge:
     p1: tuple[float, float]  # (x, y)
     p2: tuple[float, float]
-    kind: str  # "auto" | "manual" | "auto-cuerpo"
-    width: float = 0.0  # grosor local del trazo (px de la resolución donde se calculó); 0 = mediana
+    kind: str  # "auto" | "manual" | "auto-body"
+    width: float = 0.0  # local stroke width (px at the resolution where it was computed); 0 = median
 
 
 @dataclass
 class GapResult:
     ink: np.ndarray
     bridges: list[Bridge]
-    open_ends: list[tuple[float, float, int]]  # (x, y, componente) extremos que quedaron sin pareja
+    open_ends: list[tuple[float, float, int]]  # (x, y, component) ends left without a partner
     skeleton: np.ndarray = field(repr=False, default=None)
-    open_dirs: list[tuple[float, float]] = field(default_factory=list)  # dirección hacia fuera de cada extremo suelto
-    comp_diag: dict = field(default_factory=dict)  # componente del esqueleto → diagonal de su caja (px)
+    open_dirs: list[tuple[float, float]] = field(default_factory=list)  # outward direction of each loose end
+    comp_diag: dict = field(default_factory=dict)  # skeleton component → diagonal of its box (px)
 
 
 _CYC = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
 
 
 def _neighbors_count(skel: np.ndarray) -> np.ndarray:
-    """Número de cruce (transiciones 0→1 alrededor del píxel). 1 = extremo, 2 = línea, ≥3 = bifurcación.
-    A diferencia de contar vecinos, no confunde las esquinas en escalera con bifurcaciones.
+    """Crossing number (0→1 transitions around the pixel). 1 = end, 2 = line, ≥3 = fork.
+    Unlike counting neighbours, it does not mistake staircase corners for forks.
     Only skeleton pixels are evaluated (the skeleton is sparse); every other pixel is 0."""
     sk = np.pad(skel.astype(np.uint8), 1)
     cn = np.zeros(skel.shape, np.int16)
@@ -108,8 +108,8 @@ def _neighbors_count(skel: np.ndarray) -> np.ndarray:
 
 
 def _trace_branch(skel: np.ndarray, nbc: np.ndarray, start: tuple[int, int], max_len: int):
-    """Recorre el esqueleto desde un extremo hasta una bifurcación (número de cruce ≥ 3).
-    Devuelve la lista de píxeles y si terminó en bifurcación."""
+    """Walk the skeleton from an end to a fork (crossing number ≥ 3).
+    Returns the list of pixels and whether it ended at a fork."""
     h, w = skel.shape
     path = [start]
     visited = {start}
@@ -131,16 +131,16 @@ def _trace_branch(skel: np.ndarray, nbc: np.ndarray, start: tuple[int, int], max
         if not cands:
             return path, False
         for dy, dx in _NB8:
-            visited.add((y + dy, x + dx))  # no volver a la vecindad ya recorrida
+            visited.add((y + dy, x + dx))  # do not come back to the neighbourhood already walked
         prev, cur = cur, cands[0]
         path.append(cur)
     return path, False
 
 
 def _prune_spurs(skel: np.ndarray, dt: np.ndarray, max_len: int) -> np.ndarray:
-    """Elimina ramitas del esqueleto que nacen de las esquinas del trazo (artefactos del grafito).
-    Una ramita es artefacto si cabe dentro del disco máximo de su bifurcación (largo ≤ 1.5·r + 2);
-    así un tramo corto real (entre un hueco y una esquina) no se borra."""
+    """Remove skeleton twigs that grow from the stroke corners (graphite artefacts).
+    A twig is an artefact if it fits inside the maximal disc of its fork (length ≤ 1.5·r + 2);
+    that way a real short section (between a gap and a corner) is not erased."""
     skel = skel.copy()
     for _ in range(3):
         nbc = _neighbors_count(skel)
@@ -163,7 +163,7 @@ def _prune_spurs(skel: np.ndarray, dt: np.ndarray, max_len: int) -> np.ndarray:
 
 
 def _recenter(ink: np.ndarray, p: np.ndarray, d: np.ndarray, w: float):
-    """Centra un punto en la sección transversal del trazo (perpendicular a `d`) y mide el grosor ahí."""
+    """Centre a point on the stroke cross-section (perpendicular to `d`) and measure the width there."""
     n = np.array([-d[1], d[0]])
     t = np.arange(-2.5 * w - 2, 2.5 * w + 2.01, 0.5)
     q = p[None, :] + t[:, None] * n[None, :]
@@ -188,15 +188,15 @@ def _recenter(ink: np.ndarray, p: np.ndarray, d: np.ndarray, w: float):
 
 
 def _endpoint_dirs(skel: np.ndarray, nbc: np.ndarray, back: int, ink: np.ndarray, back_pt: int, w: float):
-    """Extremos del esqueleto: posición, dirección hacia fuera, punto 'de apoyo' retrasado y
-    centrado en la sección del trazo, y grosor local en ese punto."""
+    """Skeleton ends: position, outward direction, a 'support' point set back and centred on the
+    stroke cross-section, and the local width at that point."""
     ys, xs = np.nonzero(skel & (nbc == 1))
     out = []
     for y, x in zip(ys, xs):
         path, hit = _trace_branch(skel, nbc, (int(y), int(x)), back)
         if len(path) < 3:
             continue
-        # rama corta que nace de una bifurcación: un pelito del grafito o el trazo de una letra
+        # short branch growing from a fork: a graphite hair or the stroke of a letter
         short_spur = bool(hit and len(path) < 0.9 * back)
         py, px = path[-1]
         d = np.array([x - px, y - py], float)
@@ -206,14 +206,14 @@ def _endpoint_dirs(skel: np.ndarray, nbc: np.ndarray, back: int, ink: np.ndarray
         d = d / nrm
         by, bx = path[min(back_pt, len(path) - 1)]
         bp, wloc = _recenter(ink, np.array([bx, by], float), d, w)
-        if wloc > 2.0 * w + 2:  # sección mal orientada (rama en esquina): no recentrar
+        if wloc > 2.0 * w + 2:  # badly oriented section (branch at a corner): do not recentre
             bp, wloc = np.array([bx, by], float), w
         out.append((float(x), float(y), d, len(path), (float(bp[0]), float(bp[1])), wloc, short_spur))
     return out
 
 
 def _geodesic_close(skel: np.ndarray, a: tuple[int, int], b: tuple[int, int], limit: int) -> bool:
-    """¿Se llega de a a b por el esqueleto en menos de `limit` pasos?"""
+    """Can b be reached from a along the skeleton in fewer than `limit` steps?"""
     h, w = skel.shape
     seen = {a}
     q = deque([(a, 0)])
@@ -232,7 +232,7 @@ def _geodesic_close(skel: np.ndarray, a: tuple[int, int], b: tuple[int, int], li
 
 
 def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list[Bridge] | None = None) -> GapResult:
-    """Une extremos de trazo cercanos y con dirección compatible. Devuelve los puentes trazados."""
+    """Join nearby stroke ends with compatible directions. Returns the bridges drawn."""
     ink = ink.copy()
     skel = skeletonize(ink)
     w = max(1.0, width_px)
@@ -258,7 +258,7 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
         cj = float(np.dot(ends[j][2], -u))
         short = d <= 2.0 * w
         if not short and (ci < 0.35 or cj < 0.35):
-            # ¿hueco en una esquina? las dos puntas apuntan a un mismo punto por delante de ambas
+            # gap at a corner? both tips point at the same spot ahead of them
             A = np.array([[ends[i][2][0], -ends[j][2][0]], [ends[i][2][1], -ends[j][2][1]]])
             if abs(np.linalg.det(A)) < 1e-6:
                 continue
@@ -270,7 +270,7 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
         ya, xa = int(ends[i][1]), int(ends[i][0])
         yb, xb = int(ends[j][1]), int(ends[j][0])
         if comp[ya, xa] == comp[yb, xb] and _geodesic_close(skel, (ya, xa), (yb, xb), int(3 * d + 6)):
-            continue  # gancho del mismo trazo, no es un hueco
+            continue  # hook of the same stroke, not a gap
         score = d * (2.5 - ci - cj)
         cand.append((score, i, j))
     cand.sort()
@@ -279,11 +279,11 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
         if i in used or j in used:
             continue
         used.update((i, j))
-        # El puente va entre los puntos de apoyo (centrados en el trazo), no entre las puntas del
-        # esqueleto, que en un corte oblicuo quedan en una esquina del trazo.
+        # The bridge goes between the support points (centred on the stroke), not between the skeleton
+        # tips, which on an oblique cut end up in a corner of the stroke.
         bridges.append(Bridge((ends[i][0], ends[i][1]), (ends[j][0], ends[j][1]), "auto", max(ends[i][5], ends[j][5])))
 
-    # Extremos sueltos: rayo en su dirección hasta otro trazo (cierre en "T").
+    # Loose ends: a ray in their direction until another stroke (a "T" closure).
     ink_u8 = ink.astype(np.uint8)
     lim = 0.6 * max_gap_px
     for k, e in enumerate(ends):
@@ -298,17 +298,17 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
             if not (0 <= x < ink.shape[1] and 0 <= y < ink.shape[0]):
                 break
             if ink_u8[y, x]:
-                # el impacto debe pertenecer a otro tramo (no a la propia punta)
+                # the hit must belong to another section (not to the tip itself)
                 if not _geodesic_close(skel, (int(y0), int(x0)), _nearest_skel(skel, x, y), int(3 * t + 6)):
                     hit = (float(x), float(y))
                 break
         if hit is not None:
             used.add(k)
-            bridges.append(Bridge((x0, y0), hit, "auto-cuerpo", wloc))
+            bridges.append(Bridge((x0, y0), hit, "auto-body", wloc))
 
     for m in manual or []:
         bridges.append(m)
-        # los extremos que une una unión manual ya no están sueltos
+        # the ends joined by a manual join are no longer loose
         for q in (m.p1, m.p2):
             for k, e in enumerate(ends):
                 if k not in used and (e[0] - q[0]) ** 2 + (e[1] - q[1]) ** 2 <= (2.0 * w + 2.0) ** 2:
@@ -316,7 +316,7 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
 
     _draw(ink_u8, bridges, 1.0, w)
 
-    # Extremos que siguen sueltos y parecen el fin de un trazo de verdad (no un pelito): se ofrecen para unir.
+    # Ends that are still loose and look like the real end of a stroke (not a hair): offered for joining.
     loose = [k for k, e in enumerate(ends) if k not in used and not e[6]]
     fork = set()
     for a_i in range(len(loose)):
@@ -324,7 +324,7 @@ def close_gaps(ink: np.ndarray, width_px: float, max_gap_px: float, manual: list
             ea, eb = ends[loose[a_i]], ends[loose[b_i]]
             d = float(np.hypot(ea[0] - eb[0], ea[1] - eb[1]))
             if d <= 3.0 * w and _geodesic_close(skel, (int(ea[1]), int(ea[0])), (int(eb[1]), int(eb[0])), int(3 * d + 6)):
-                fork.update((loose[a_i], loose[b_i]))  # dos puntas de una misma horquilla: no es un hueco
+                fork.update((loose[a_i], loose[b_i]))  # two tips of the same fork: not a gap
     keep = [k for k in loose if k not in fork]
     open_ends = [(ends[k][0], ends[k][1], int(comp[int(ends[k][1]), int(ends[k][0])])) for k in keep]
     open_dirs = [(float(ends[k][2][0]), float(ends[k][2][1])) for k in keep]
@@ -345,7 +345,7 @@ def _nearest_skel(skel: np.ndarray, x: int, y: int, r: int = 6) -> tuple[int, in
 
 
 def _tip_pixels(sub: np.ndarray, lab: np.ndarray, p: np.ndarray, r: float) -> np.ndarray:
-    """Píxeles de tinta del mismo trazo a menos de r del punto p (coordenadas locales)."""
+    """Ink pixels of the same stroke within r of point p (local coordinates)."""
     ys, xs = np.nonzero(sub)
     if ys.size == 0:
         return np.zeros((0, 2), np.float32)
@@ -359,9 +359,9 @@ def _tip_pixels(sub: np.ndarray, lab: np.ndarray, p: np.ndarray, r: float) -> np
 
 
 def _draw(ink_u8: np.ndarray, bridges: list[Bridge], scale: float, width_px: float) -> None:
-    """Cierra cada hueco rellenando la envolvente convexa de las dos puntas del trazo. En un trazo recto
-    reproduce exactamente sus dos bordes; en uno curvo el borde cóncavo queda como cuerda (error de
-    flecha (hueco+w)²/8R, centésimas de mm en la práctica). Si no hay puntas claras, una franja recta."""
+    """Close each gap by filling the convex hull of the two stroke tips. On a straight stroke it
+    reproduces both edges exactly; on a curved one the concave edge stays as a chord (sag error
+    (gap+w)²/8R, hundredths of a mm in practice). Without clear tips, a straight band."""
     h, w = ink_u8.shape
     for b in bridges:
         bw = (b.width * scale) if b.width > 0 else width_px
@@ -394,7 +394,7 @@ def _draw(ink_u8: np.ndarray, bridges: list[Bridge], scale: float, width_px: flo
 
 
 def draw_bridges(ink: np.ndarray, bridges: list[Bridge], scale: float, width_px: float) -> np.ndarray:
-    """Dibuja puentes calculados en otra resolución (vista previa → completa)."""
+    """Draw bridges computed at another resolution (preview → full)."""
     out = ink.astype(np.uint8).copy()
     _draw(out, bridges, scale, width_px)
     return out.astype(bool)

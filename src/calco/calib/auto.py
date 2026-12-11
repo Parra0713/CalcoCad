@@ -1,9 +1,9 @@
-"""Cascada automática de calibración: de la referencia más precisa a la menos precisa.
+"""Automatic calibration cascade: from the most accurate reference to the least accurate.
 
-Nivel 0: marcadores de la plantilla → DPI de escáner → hoja de tamaño conocido
-Nivel 1: cuadro de calibración detectado automáticamente
-Si nada da confianza suficiente, la interfaz pide el Nivel 2 (clic), 3 (4 esquinas) o 4 (2 puntos).
-Cada intento queda registrado (nivel, resultado, motivo) para mostrarlo al usuario.
+Level 0: template markers → scanner DPI → sheet of known size
+Level 1: calibration square detected automatically
+If nothing is confident enough, the interface asks for Level 2 (click), 3 (4 corners) or 4 (2 points).
+Every attempt is logged (level, result, reason) to show it to the user.
 """
 
 from __future__ import annotations
@@ -18,29 +18,29 @@ MIN_CONF = 0.5
 def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]:
     log: list[dict] = []
     gray = img.gray
-    # Nivel 0a: marcadores
+    # Level 0a: markers
     try:
         dets = markers.detect(gray)
         cal = markers.calibrate(gray, dets) if dets else None
-    except Exception as e:  # pragma: no cover - robustez ante imágenes raras
+    except Exception as e:  # pragma: no cover - robustness against odd images
         cal, dets = None, []
-        log.append({"nivel": "marcadores", "ok": False, "motivo": msg("calib.log.error", error=str(e))})
+        log.append({"level": "markers", "ok": False, "reason": msg("calib.log.error", error=str(e))})
     if cal is not None and cal.confidence >= MIN_CONF:
-        log.append({"nivel": "marcadores", "ok": True,
-                    "motivo": msg("calib.log.markers_ok", n=cal.details["marcadores"], rms=cal.details["residuo_rms_mm"])})
+        log.append({"level": "markers", "ok": True,
+                    "reason": msg("calib.log.markers_ok", n=cal.details["markers"], rms=cal.details["residual_rms_mm"])})
         return cal, log
-    log.append({"nivel": "marcadores", "ok": False,
-                "motivo": msg("calib.log.no_template") if not dets else msg("calib.log.few_markers", n=len(dets))})
+    log.append({"level": "markers", "ok": False,
+                "reason": msg("calib.log.no_template") if not dets else msg("calib.log.few_markers", n=len(dets))})
 
-    # Nivel 0b: escaneo con DPI
+    # Level 0b: scan with DPI
     if img.dpi:
         cal = from_dpi(img.dpi, gray.shape, confirmed=False)
-        log.append({"nivel": "escaneo", "ok": True, "motivo": msg("calib.log.dpi_found", dpi=f"{img.dpi:.0f}")})
+        log.append({"level": "scan", "ok": True, "reason": msg("calib.log.dpi_found", dpi=f"{img.dpi:.0f}")})
         return cal, log
-    log.append({"nivel": "escaneo", "ok": False, "motivo": msg("calib.log.no_dpi")})
+    log.append({"level": "scan", "ok": False, "reason": msg("calib.log.no_dpi")})
 
-    # Nivel 1 se intenta ANTES que la hoja si hay un cuadro dibujado con buena confianza: el cuadro es
-    # una referencia física dibujada a propósito; la hoja supone un tamaño de papel.
+    # Level 1 is tried BEFORE the sheet when there is a drawn square with good confidence: the square is a
+    # physical reference drawn on purpose; the sheet assumes a paper size.
     sq_cal = None
     if session is not None:
         from . import square
@@ -48,10 +48,10 @@ def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]
         try:
             sq_cal = square.auto_calibrate(session)
         except Exception as e:  # pragma: no cover
-            log.append({"nivel": "auto", "ok": False, "motivo": msg("calib.log.error", error=str(e))})
+            log.append({"level": "auto", "ok": False, "reason": msg("calib.log.error", error=str(e))})
             sq_cal = None
 
-    # Nivel 0c: hoja de tamaño conocido
+    # Level 0c: sheet of known size
     size = getattr(params, "paper_size", "auto") if params is not None else "auto"
     custom = getattr(params, "paper_custom_mm", None) if params is not None else None
     pc = paper.calibrate(gray, size, custom)
@@ -59,22 +59,22 @@ def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]
         if sq_cal is not None:
             pc.calib_loop_ref = sq_cal.calib_loop_ref
             pc.calib_stroke_px = sq_cal.calib_stroke_px
-        log.append({"nivel": "hoja", "ok": True, "motivo": msg("calib.log.sheet_found", sheet=pc.details["hoja"])})
+        log.append({"level": "sheet", "ok": True, "reason": msg("calib.log.sheet_found", sheet=pc.details["sheet"])})
         return pc, log
-    log.append({"nivel": "hoja", "ok": False,
-                "motivo": msg("calib.log.no_sheet") if pc is None else msg("calib.log.square_preferred")})
+    log.append({"level": "sheet", "ok": False,
+                "reason": msg("calib.log.no_sheet") if pc is None else msg("calib.log.square_preferred")})
 
     if sq_cal is not None and sq_cal.confidence >= MIN_CONF:
-        log.append({"nivel": "auto", "ok": True, "motivo": msg("calib.log.square_found", conf=f"{sq_cal.confidence:.2f}")})
+        log.append({"level": "auto", "ok": True, "reason": msg("calib.log.square_found", conf=f"{sq_cal.confidence:.2f}")})
         return sq_cal, log
     cands = getattr(session, "square_candidates", []) if session is not None else []
     if len(cands) >= 2:
-        sides = sorted((c["lado_px"] for c in cands[:2]), reverse=True)
+        sides = sorted((c["side_px"] for c in cands[:2]), reverse=True)
         diff = 100.0 * (sides[0] / sides[1] - 1.0)
-        log.append({"nivel": "auto", "ok": False,
-                    "motivo": msg("calib.log.many_squares", n=len(cands), diff=f"{diff:.1f}", click=msg("ui.cal.click_square"))})
+        log.append({"level": "auto", "ok": False,
+                    "reason": msg("calib.log.many_squares", n=len(cands), diff=f"{diff:.1f}", click=msg("ui.cal.click_square"))})
     else:
-        log.append({"nivel": "auto", "ok": False, "motivo": msg("calib.log.no_square")})
+        log.append({"level": "auto", "ok": False, "reason": msg("calib.log.no_square")})
     if pc is not None:
         return pc, log
     return None, log

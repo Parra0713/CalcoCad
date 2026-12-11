@@ -10,8 +10,8 @@ part or to design something that fits it: a spare part, a cap, a bracket, a case
 Everything runs on your own computer. There is no account, no cloud and no upload.
 
 <p align="center">
-  <img src="docs/img/foto_plantilla.jpg" width="46%" alt="Tilted phone photo of a sheet with the marker template and four traced parts, with the detected outlines drawn on top">
-  <img src="docs/img/escaneo.jpg" width="52%" alt="Scan with four traced parts and their holes, with the detected outlines drawn on top">
+  <img src="docs/img/photo_template.jpg" width="46%" alt="Tilted phone photo of a sheet with the marker template and four traced parts, with the detected outlines drawn on top">
+  <img src="docs/img/scan.jpg" width="52%" alt="Scan with four traced parts and their holes, with the detected outlines drawn on top">
 </p>
 <p align="center"><sub>Outlines detected on a photo with the marker template and on a scan (synthetic test images). Amber marks the spots where the pencil was lifted and the line was rebuilt.</sub></p>
 
@@ -69,15 +69,15 @@ small tool that downloads Python 3.12 and every library the app needs.
    - click the green **Code** button at the top of this page, choose **Download ZIP** and extract it, for
      example to `Documents\CalcoCad`; or
    - if you have Git: `git clone https://github.com/Parra0713/CalcoCad.git`
-2. **Double-click `iniciar.bat`** inside the folder.
+2. **Double-click `start.bat`** inside the folder.
    - The first time, a black window installs uv, Python 3.12 and the libraries. This takes a few minutes.
      If Windows SmartScreen warns you, choose *More info → Run anyway*.
    - When it is done, your browser opens at `http://127.0.0.1:8765/` with the app.
-3. **To close the app**, close the black window. Next time, double-click `iniciar.bat` again; it starts in a
+3. **To close the app**, close the black window. Next time, double-click `start.bat` again; it starts in a
    few seconds.
 
-If `iniciar.bat` cannot install uv (an antivirus or a company policy can block it), install uv by hand
-from a terminal and then run `iniciar.bat` again:
+If `start.bat` cannot install uv (an antivirus or a company policy can block it), install uv by hand
+from a terminal and then run `start.bat` again:
 
 ```
 winget install --id=astral-sh.uv -e
@@ -91,10 +91,10 @@ OneDrive or a synced Desktop does not try to upload hundreds of MB of libraries.
 ```bash
 git clone https://github.com/Parra0713/CalcoCad.git
 cd CalcoCad
-./iniciar.sh
+./start.sh
 ```
 
-`iniciar.sh` installs uv if it is missing, then starts the app and opens the browser.
+`start.sh` installs uv if it is missing, then starts the app and opens the browser.
 
 ### Running from a terminal (any system)
 
@@ -102,8 +102,8 @@ If you already have uv:
 
 ```bash
 uv run calco                          # starts the server and opens the browser
-uv run calco --puerto 9000            # use another port
-uv run calco --sin-navegador          # do not open the browser
+uv run calco --port 9000            # use another port
+uv run calco --no-browser          # do not open the browser
 ```
 
 The server only listens on `127.0.0.1`, so nobody else on your network can connect to it.
@@ -117,7 +117,7 @@ Pick one:
 
 | Reference | Accuracy | How |
 |---|---|---|
-| **Marker template** (best) | Corrects perspective and lens distortion | Print `plantillas/plantilla_calco_carta.pdf` (Letter), `_a4.pdf` or `_a3.pdf`, or download it from the app. Print at **100 %** (turn off "Fit to page") and check with a caliper that the printed ruler measures 100.0 mm. Trace your parts inside the frame. |
+| **Marker template** (best) | Corrects perspective and lens distortion | Print `templates/calco_template_letter.pdf` (Letter), `_a4.pdf` or `_a3.pdf`, or download it from the app. Print at **100 %** (turn off "Fit to page") and check with a caliper that the printed ruler measures 100.0 mm. Trace your parts inside the frame. |
 | **Scanner** | Very good | A flatbed scan already has a known resolution (dpi). No extra reference needed. |
 | **Drawn square** | Good if the photo is taken straight on | Draw a square with a ruler on the sheet, away from the parts. 20 mm is the default size; any size works if you type it in later. |
 | **Whole sheet** | Fair | Photograph the entire sheet on a dark background. The app uses the paper size (Letter, A4, A3 or custom). |
@@ -246,7 +246,7 @@ Every person traces a little bigger or smaller than the real part. To measure it
 3. The app saves the bias and applies it from then on when **Compensar** (*compensate*) is ticked.
    **Reiniciar** (*reset*) deletes it.
 
-The profile is saved in `%APPDATA%\CalcoCAD\perfil_lapiz.json` on Windows.
+The profile is saved in `%APPDATA%\CalcoCAD\pencil_profile.json` on Windows.
 
 ### 10. Export
 
@@ -270,7 +270,7 @@ If you only want some parts, select them in the list before exporting.
 | **OrcaSlicer** | SVG | Add the SVG as a part (or as a negative volume) and extrude it. |
 | Inkscape, laser cutters | SVG | Open it. Width, height and viewBox are in mm. |
 
-To test your program, import `ejemplos/prueba_importacion/cuadrado_50mm_agujero_10mm.dxf` (or `.svg`):
+To test your program, import `examples/import_test/square_50mm_hole_10mm.dxf` (or `.svg`):
 it is a 50 mm square with a 10 mm hole. Measure it after importing.
 
 ## Accuracy
@@ -306,7 +306,7 @@ part, so chamfers and rounded edges come out at their widest size, and slots nar
 | A hole shows up as a separate part | The outside outline is open. Close it and the hole becomes a hole again. |
 | The calibration square is listed as a part | Run **Automática** again, or use **Clic en cuadro** on its line. |
 | Very large scans (around 50 MP) are slow | Full-resolution processing takes tens of seconds on a modest PC. 600 dpi is more than enough. |
-| `iniciar.bat` closes with an error | Install uv with `winget install --id=astral-sh.uv -e` and try again. Read the message in the black window before closing it. |
+| `start.bat` closes with an error | Install uv with `winget install --id=astral-sh.uv -e` and try again. Read the message in the black window before closing it. |
 
 More details on every option, the design decisions and the known limitations are in the Spanish
 [manual](docs/MANUAL.md).
@@ -317,8 +317,8 @@ More details on every option, the design decisions and the known limitations are
 src/calco/          the application: image pipeline, calibration, geometry, export, local server
 src/calco/static/   web interface (HTML + canvas + plain JavaScript, no build step)
 tests/              tests with synthetic scenes (known ground truth) and real photos
-ejemplos/           sample images, sample outputs and the import test file
-plantillas/         calibration templates in PDF (Letter, A4, A3)
+examples/           sample images, sample outputs and the import test file
+templates/          calibration templates in PDF (Letter, A4, A3)
 docs/               manual and images
 ```
 
@@ -327,7 +327,7 @@ Development setup:
 ```bash
 uv sync                                          # install dependencies (Python 3.12)
 uv run pytest -q                                 # 78 tests, about 2 to 3 minutes
-uv run python -m calco.synth --salida ejemplos   # regenerate the synthetic samples
+uv run python -m calco.synth --output examples   # regenerate the synthetic samples
 ```
 
 Main libraries: FastAPI, OpenCV, NumPy, SciPy, scikit-image, Shapely, ezdxf, Pillow and fpdf2. The code,

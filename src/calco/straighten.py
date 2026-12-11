@@ -1,26 +1,26 @@
-"""Enderezado automático al exportar.
+"""Automatic straightening on export.
 
-Cada pieza se gira alrededor de su centroide para que quede "derecha" en el SVG/DXF. El criterio se
-adapta a la forma, en este orden:
+Each part is rotated around its centroid so it sits "straight" in the SVG/DXF. The criterion adapts
+to the shape, in this order:
 
-1. Aristas rectas: se buscan tramos rectos del contorno (exterior y agujeros), se ajusta cada uno por
-   mínimos cuadrados totales y se agrupan sus direcciones módulo 90°. El grupo con más longitud manda
-   (con empate, el que pide el giro más pequeño): esos lados quedan exactamente horizontales o
-   verticales. Sirve para rectángulos, polígonos, piezas en "L", ranuras, una moneda con un plano, etc.
-   En un triángulo o un hexágono gana el lado (o la familia de lados) más largo.
-2. Círculo: no tiene orientación; no se gira.
-3. Formas curvas alargadas (elipse, óvalo, gota, silueta orgánica): eje principal de inercia
-   horizontal o vertical; si la inercia no decide, el rectángulo de área mínima.
-4. Sin dirección dominante: no se gira.
+1. Straight edges: straight sections of the outline (outer and holes) are found, each is fitted by
+   total least squares and their directions are grouped modulo 90°. The group with the most length
+   wins (on a tie, the one asking for the smallest rotation): those sides end up exactly horizontal
+   or vertical. Works for rectangles, polygons, L-shaped parts, slots, a coin with a flat, etc.
+   On a triangle or a hexagon the longest side (or family of sides) wins.
+2. Circle: it has no orientation; it is not rotated.
+3. Elongated curved shapes (ellipse, oval, drop, organic outline): principal axis of inertia
+   horizontal or vertical; if the inertia does not decide, the minimum-area rectangle.
+4. No dominant direction: not rotated.
 
-El giro es una rotación rígida (no cambia medidas). Se aplica solo a lo que se exporta: la vista sobre
-la foto sigue en la posición original para poder verificar el calco.
+The rotation is rigid (measurements do not change). It is applied only to what is exported: the view
+over the photo stays in the original position so the tracing can be checked.
 
-Modos: "auto" (giro mínimo, |giro| ≤ 45°, conserva cómo se dibujó la pieza), "horizontal" (además,
-lado largo horizontal) y "no".
+Modes: "auto" (smallest rotation, |rotation| ≤ 45°, keeps how the part was drawn), "horizontal" (also
+long side horizontal) and "no".
 
-Convención del ángulo: coordenadas de pieza en mm con Y hacia abajo; un giro positivo se ve en
-sentido horario.
+Angle convention: part coordinates in mm with Y pointing down; a positive rotation looks
+clockwise.
 """
 
 from __future__ import annotations
@@ -41,12 +41,12 @@ MODES = ("auto", "horizontal", "no")
 # translation keys
 MODE_LABELS = {"auto": "straighten.mode.auto", "horizontal": "straighten.mode.horizontal", "no": "straighten.mode.no"}
 METHOD_LABELS = {
-    "rectas": "straighten.method.edges",
-    "circulo": "straighten.method.circle",
-    "eje_principal": "straighten.method.principal_axis",
-    "rectangulo_minimo": "straighten.method.min_rect",
-    "ninguno": "straighten.method.none",
-    "desactivado": "straighten.method.off",
+    "straight_edges": "straighten.method.edges",
+    "circle": "straighten.method.circle",
+    "principal_axis": "straighten.method.principal_axis",
+    "min_rect": "straighten.method.min_rect",
+    "none": "straighten.method.none",
+    "off": "straighten.method.off",
 }
 
 
@@ -56,11 +56,11 @@ def mode_label(mode: str):
 
 @dataclass
 class Orientation:
-    angle_deg: float = 0.0  # giro aplicado (Y abajo; positivo = horario en pantalla)
-    method: str = "ninguno"
-    support: float = 0.0  # fracción del perímetro (rectas) o anisotropía (curvas) que respalda la decisión
+    angle_deg: float = 0.0  # rotation applied (Y down; positive = clockwise on screen)
+    method: str = "none"
+    support: float = 0.0  # fraction of the perimeter (lines) or anisotropy (curves) that supports the decision
     center: tuple[float, float] = (0.0, 0.0)
-    edges: list[dict] = field(default_factory=list)  # tramos rectos usados (ángulo y largo), para el informe
+    edges: list[dict] = field(default_factory=list)  # straight sections used (angle and length), for the report
 
     @property
     def text(self) -> Msg:
@@ -71,12 +71,12 @@ class Orientation:
         return msg("straighten.text.rotated", deg=f"{abs(self.angle_deg):.2f}", dir=direction, method=m)
 
     def as_dict(self) -> dict:
-        return {"giro_deg": round(self.angle_deg, 3), "metodo": self.method, "texto": self.text,
-                "respaldo": round(self.support, 3)}
+        return {"rotation_deg": round(self.angle_deg, 3), "method": self.method, "text": self.text,
+                "backing": round(self.support, 3)}
 
 
 def _wrap90(a):
-    """Ángulo (grados) llevado a (-45, 45]."""
+    """Angle (degrees) brought into (-45, 45]."""
     return -((-np.asarray(a, float) + 45.0) % 90.0 - 45.0)
 
 
@@ -88,15 +88,15 @@ def _polys(polygons) -> list[Polygon]:
     return [g for g in polygons if isinstance(g, Polygon) and not g.is_empty and g.area > 1e-6]
 
 
-# ------------------------------------------------------------------------------------- aristas rectas
+# ------------------------------------------------------------------------------------- straight edges
 def _straight_edges(R: np.ndarray, step: float, size: float, tol: float) -> list[tuple[float, float, float]]:
-    """Tramos rectos de un anillo cerrado remuestreado a paso `step`. Devuelve (ángulo°, largo, rms)."""
+    """Straight sections of a closed ring resampled at step `step`. Returns (angle°, length, rms)."""
     n = len(R)
     h = float(np.clip(0.1 * size, 1.5, 8.0))
     k = max(2, int(round(h / step)))
     if n < 2 * k + 3:
         return []
-    # Copia suavizada (media móvil de ~0.5 mm) solo para decidir qué es recto; el ajuste usa R.
+    # Smoothed copy (moving average of ~0.5 mm) only to decide what is straight; the fit uses R.
     m = max(1, int(round(0.25 / step)))
     ker = np.ones(2 * m + 1) / (2 * m + 1)
     Rs = np.stack([np.convolve(np.r_[R[-m:, i], R[:, i], R[:m, i]], ker, "valid") for i in range(2)], axis=1)
@@ -105,15 +105,15 @@ def _straight_edges(R: np.ndarray, step: float, size: float, tol: float) -> list
     chord = nxt - prev
     cl = np.linalg.norm(chord, axis=1)
     cl = np.maximum(cl, 1e-9)
-    # flecha: distancia del punto central a la cuerda que une R[i-k] y R[i+k]
+    # sag: distance from the middle point to the chord joining R[i-k] and R[i+k]
     sag = np.abs(chord[:, 0] * (Rs[:, 1] - prev[:, 1]) - chord[:, 1] * (Rs[:, 0] - prev[:, 0])) / cl
-    straight = (sag < tol) & (cl > 1.6 * k * step)  # sin esquina ni retroceso dentro de la ventana
-    if straight.all():  # anillo "recto" en todo su largo: no es una forma cerrada útil
+    straight = (sag < tol) & (cl > 1.6 * k * step)  # no corner or backtracking inside the window
+    if straight.all():  # ring "straight" along its whole length: not a useful closed shape
         return []
     if not straight.any():
         return []
-    # recorrer tramos contiguos (circular)
-    start = int(np.argmin(straight))  # empezar en un punto no recto
+    # walk the contiguous sections (circular)
+    start = int(np.argmin(straight))  # start at a point that is not straight
     order = (np.arange(n) + start) % n
     s = straight[order]
     out = []
@@ -141,14 +141,14 @@ def _straight_edges(R: np.ndarray, step: float, size: float, tol: float) -> list
 
 
 def _dominant_direction(edges: list[tuple[float, float, float]]) -> tuple[float, float, list[int]]:
-    """Dirección (mod 90°) con más longitud de lados rectos. Devuelve (ángulo, longitud, índices)."""
+    """Direction (mod 90°) with the most length of straight sides. Returns (angle, length, indices)."""
     a = _wrap90([e[0] for e in edges])
     w = np.array([e[1] for e in edges])
     best = None
     for j in range(len(edges)):
         near = np.abs(_wrap90(a - a[j])) < 2.0
         sup = float(w[near].sum())
-        # media circular en el dominio 4θ (periodo 90°) de los lados que apoyan
+        # circular mean in the 4θ domain (period 90°) of the supporting sides
         th = np.radians(4 * a[near])
         mean = math.degrees(math.atan2((w[near] * np.sin(th)).sum(), (w[near] * np.cos(th)).sum())) / 4.0
         cand = (sup, -abs(mean), mean, np.flatnonzero(near).tolist())
@@ -157,12 +157,12 @@ def _dominant_direction(edges: list[tuple[float, float, float]]) -> tuple[float,
     return best[2], best[0], best[3]
 
 
-# ------------------------------------------------------------------------------------- formas curvas
+# ------------------------------------------------------------------------------------- curved shapes
 def _moments(polys: list[Polygon]):
-    """Centroide y momentos de segundo orden centrales del área (agujeros restan)."""
+    """Centroid and central second-order moments of the area (holes subtract)."""
     A = Sx = Sy = Sxx = Syy = Sxy = 0.0
     for g in polys:
-        g = orient(g, 1.0)  # exterior antihorario (área +), agujeros horarios (área −)
+        g = orient(g, 1.0)  # outer counterclockwise (area +), holes clockwise (area −)
         for ring in [g.exterior] + list(g.interiors):
             P = np.asarray(ring.coords)
             x0, y0, x1, y1 = P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
@@ -182,19 +182,19 @@ def _moments(polys: list[Polygon]):
     return (cx, cy), np.array([[ixx, ixy], [ixy, iyy]])
 
 
-# ------------------------------------------------------------------------------------- análisis
+# ------------------------------------------------------------------------------------- analysis
 def analyze(polygons, mode: str = "auto") -> Orientation:
     polys = _polys(polygons)
     if not polys:
-        return Orientation(method="ninguno")
+        return Orientation(method="none")
     geom = MultiPolygon(polys) if len(polys) > 1 else polys[0]
     c = geom.centroid
     center = (float(c.x), float(c.y))
     if mode == "no":
-        return Orientation(0.0, "desactivado", 0.0, center)
+        return Orientation(0.0, "off", 0.0, center)
     x0, y0, x1, y1 = geom.bounds
     size = max(x1 - x0, y1 - y0, 1e-3)
-    tol = 0.05  # flecha admitida en la ventana (mm): el contorno ya viene suavizado
+    tol = 0.05  # sag allowed within the window (mm): the outline is already smoothed
 
     rings = []
     for g in polys:
@@ -219,14 +219,14 @@ def analyze(polygons, mode: str = "auto") -> Orientation:
         ang, sup, used = _dominant_direction(edges)
         total_straight = sum(e[1] for e in edges)
         if sup >= max(3.0, 0.08 * ext_perim) or (sup >= 0.5 * total_straight and sup >= 0.04 * ext_perim):
-            info = [{"angulo_deg": round(float(edges[i][0]), 3), "largo_mm": round(float(edges[i][1]), 2)} for i in used]
-            o = Orientation(-ang, "rectas", sup / max(perim, 1e-9), center, info)
+            info = [{"angle_deg": round(float(edges[i][0]), 3), "length_mm": round(float(edges[i][1]), 2)} for i in used]
+            o = Orientation(-ang, "straight_edges", sup / max(perim, 1e-9), center, info)
     if o is None:
         ext = np.asarray(max(polys, key=lambda g: g.area).exterior.coords)[:-1]
         if len(ext) >= 8:
             cc, r, dev = curves.fit_circle(curves.resample(ext, max(curves.ring_length(ext) / 720.0, 0.02)))
             if r > 0 and dev / r < 0.015:
-                o = Orientation(0.0, "circulo", 1.0 - dev / r, center)
+                o = Orientation(0.0, "circle", 1.0 - dev / r, center)
     if o is None:
         mom = _moments(polys)
         if mom is not None:
@@ -236,10 +236,10 @@ def analyze(polygons, mode: str = "auto") -> Orientation:
             if ratio >= 1.15:
                 v = evec[:, 1]
                 ang = float(_wrap90(math.degrees(math.atan2(v[1], v[0]))))
-                o = Orientation(-ang, "eje_principal", ratio, center)
+                o = Orientation(-ang, "principal_axis", ratio, center)
     if o is None:
-        # Formas "cuadradas" sin lados rectos (lados abombados, squircle): la orientación que minimiza el
-        # área de la caja. Solo si el área de la caja depende de verdad del giro (≥3 %).
+        # "Square" shapes without straight sides (bulging sides, squircle): the orientation that minimises the
+        # box area. Only if the box area really depends on the rotation (≥3 %).
         H = np.asarray(geom.convex_hull.exterior.coords)[:-1] if isinstance(geom.convex_hull, Polygon) else None
         if H is not None and len(H) >= 3:
             th = np.radians(np.arange(0.0, 90.0, 0.5))
@@ -252,12 +252,12 @@ def analyze(polygons, mode: str = "auto") -> Orientation:
                 Q = np.asarray(mrr.exterior.coords)[:4]
                 e = Q[1] - Q[0]
                 ang = float(_wrap90(math.degrees(math.atan2(e[1], e[0]))))
-                o = Orientation(-ang, "rectangulo_minimo", float(areas.max() / areas.min()), center)
+                o = Orientation(-ang, "min_rect", float(areas.max() / areas.min()), center)
     if o is None:
-        o = Orientation(0.0, "ninguno", 0.0, center)
+        o = Orientation(0.0, "none", 0.0, center)
 
     o.angle_deg = float(_wrap90(o.angle_deg))
-    if mode == "horizontal" and o.method != "circulo":
+    if mode == "horizontal" and o.method != "circle":
         r = affinity.rotate(geom, o.angle_deg, origin=center)
         bx0, by0, bx1, by1 = r.bounds
         if (by1 - by0) > (bx1 - bx0) * 1.02:
@@ -268,7 +268,7 @@ def analyze(polygons, mode: str = "auto") -> Orientation:
     return o
 
 
-# ------------------------------------------------------------------------------------- aplicar
+# ------------------------------------------------------------------------------------- apply
 def _rot(center, angle_deg):
     a = math.radians(angle_deg)
     ca, sa = math.cos(a), math.sin(a)
@@ -302,7 +302,7 @@ def _move(fp, angle_deg: float, center, dx: float = 0.0, dy: float = 0.0):
             for s in segs:
                 if s[0] == "L":
                     ns.append(("L", P(s[1]), P(s[2])))
-                elif s[0] == "A":  # una rotación conserva el sentido de giro y el radio
+                elif s[0] == "A":  # a rotation keeps the arc direction and the radius
                     ns.append(("A", P(s[1]), P(s[2]), P(s[3]), s[4], s[5]))
                 else:
                     ns.append(("C", P(s[1]), P(s[2]), P(s[3]), P(s[4])))
@@ -325,9 +325,9 @@ def _overlaps(pieces) -> bool:
 
 
 def straighten(pieces: list, mode: str = "auto") -> tuple[list, list[Orientation], bool]:
-    """Gira cada pieza según su forma. Si al girar dos piezas se tocan, las reacomoda en fila.
+    """Rotate each part according to its shape. If two parts touch after rotating, lay them out in a row.
 
-    Devuelve (piezas giradas, orientaciones, reacomodadas)."""
+    Returns (rotated parts, orientations, relaid)."""
     if mode not in MODES:
         mode = "auto"
     orients = [analyze(fp.polygons, mode) for fp in pieces]
@@ -336,7 +336,7 @@ def straighten(pieces: list, mode: str = "auto") -> tuple[list, list[Orientation
     out = [(_move(fp, o.angle_deg, o.center) if o.angle_deg else fp) for fp, o in zip(pieces, orients)]
     relaid = False
     if len(out) > 1 and _overlaps(out) and not _overlaps(pieces):
-        # Fila de izquierda a derecha (en el orden en que estaban), alineadas arriba y separadas 5 mm.
+        # Row from left to right (in their original order), aligned at the top and 5 mm apart.
         relaid = True
         order = sorted(range(len(out)), key=lambda i: (out[i].bounds or (0, 0, 0, 0))[0])
         top = min((out[i].bounds or (0, 0, 0, 0))[1] for i in order)

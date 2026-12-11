@@ -1,4 +1,4 @@
-"""Carga de imágenes: orientación EXIF, HEIC/HEIF de iPhone, resolución (DPI) y escala de grises."""
+"""Image loading: EXIF orientation, iPhone HEIC/HEIF, resolution (DPI) and greyscale."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 
 from .i18n import Msg, msg
 
-try:  # HEIC/HEIF (iPhone). Si falta la librería, el resto de formatos sigue funcionando.
+try:  # HEIC/HEIF (iPhone). If the library is missing, every other format still works.
     from pillow_heif import register_heif_opener
 
     register_heif_opener()
@@ -18,19 +18,19 @@ try:  # HEIC/HEIF (iPhone). Si falta la librería, el resto de formatos sigue fu
 except Exception:  # pragma: no cover
     HEIF_OK = False
 
-Image.MAX_IMAGE_PIXELS = 200_000_000  # escaneos grandes a 600-1200 dpi
+Image.MAX_IMAGE_PIXELS = 200_000_000  # large scans at 600-1200 dpi
 
-# Valores de DPI que las cámaras y programas escriben por defecto y que NO describen una escala real.
+# DPI values that cameras and programs write by default and that do NOT describe a real scale.
 _FAKE_DPI = {72, 96, 144, 180}
 
 
 @dataclass
 class LoadedImage:
-    rgb: np.ndarray  # uint8 HxWx3, ya orientada según EXIF
-    gray: np.ndarray  # float32 HxW en [0, 1]
-    dpi: float | None  # DPI plausible de escáner (o None)
-    dpi_raw: tuple | None  # lo que venía en los metadatos, sin filtrar
-    camera: str | None  # marca/modelo si los metadatos dicen que es una foto de cámara
+    rgb: np.ndarray  # uint8 HxWx3, already oriented from EXIF
+    gray: np.ndarray  # float32 HxW in [0, 1]
+    dpi: float | None  # plausible scanner DPI (or None)
+    dpi_raw: tuple | None  # what the metadata said, unfiltered
+    camera: str | None  # make/model when the metadata says it is a camera photo
     fmt: str
     name: str = ""
     notes: list[Msg] = field(default_factory=list)
@@ -52,7 +52,7 @@ def _exif_camera(img: Image.Image) -> str | None:
 
 
 def load_image(data: bytes | str, name: str = "") -> LoadedImage:
-    """Carga bytes o una ruta. Corrige orientación EXIF y detecta un DPI de escáner creíble."""
+    """Load bytes or a path. Fixes the EXIF orientation and detects a believable scanner DPI."""
     if isinstance(data, (bytes, bytearray)):
         img = Image.open(io.BytesIO(data))
     else:
@@ -99,13 +99,13 @@ def load_image(data: bytes | str, name: str = "") -> LoadedImage:
 
 
 def _to_gray(rgb: np.ndarray) -> np.ndarray:
-    # Luminancia lineal aproximada; el grafito es gris neutro así que cualquier mezcla sirve.
+    # Approximate linear luminance; graphite is neutral grey, so any mix works.
     f = rgb.astype(np.float32) / 255.0
     return (0.299 * f[..., 0] + 0.587 * f[..., 1] + 0.114 * f[..., 2]).astype(np.float32)
 
 
-def from_array(rgb_or_gray: np.ndarray, dpi: float | None = None, name: str = "sintetica") -> LoadedImage:
-    """Construye una LoadedImage a partir de un array (para pruebas y generador sintético)."""
+def from_array(rgb_or_gray: np.ndarray, dpi: float | None = None, name: str = "synthetic") -> LoadedImage:
+    """Build a LoadedImage from an array (for tests and the synthetic generator)."""
     a = rgb_or_gray
     if a.dtype != np.uint8:
         a = np.clip(a * 255.0 if a.max() <= 1.0 else a, 0, 255).astype(np.uint8)
@@ -115,7 +115,7 @@ def from_array(rgb_or_gray: np.ndarray, dpi: float | None = None, name: str = "s
 
 
 def encode_display(img: LoadedImage) -> tuple[bytes, str]:
-    """Imagen orientada para el navegador (visor y lupa). JPEG de alta calidad para fotos, PNG para escaneos."""
+    """Image oriented for the browser (viewer and magnifier). High-quality JPEG for photos, PNG for scans."""
     pil = Image.fromarray(img.rgb)
     buf = io.BytesIO()
     if img.fmt in ("JPEG", "MPO", "HEIF", "HEIC", "AVIF", "WEBP"):

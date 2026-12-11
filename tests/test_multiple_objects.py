@@ -1,16 +1,16 @@
-"""Varios objetos en la misma hoja con trazos de intensidad distinta (versión 1.3).
+"""Several objects on the same sheet with strokes of different strength (version 1.3).
 
-Fallo reportado: con varios objetos, si los trazos de uno eran más fuertes que los de los demás, el
-resultado final dejaba solo el más fuerte. Durante "calculando" (vista previa) sí se veían todos, y
-marcar la pieza a mano tampoco ayudaba. Causas:
+Reported failure: with several objects, if one had stronger strokes than the others, the final
+result kept only the strongest one. While "computing" (the preview) they all showed, and
+marking the part by hand did not help either. Causes:
 
-1. A resolución completa (escaneos de 600+ dpi) el grafito se ve poroso: un poro que atraviesa el trazo
-   une el interior de la pieza con el papel y el lazo desaparece. Los trazos suaves tienen más poros.
-2. El grosor del trazo se medía sobre el trazo poroso (salía a la mitad o menos).
-3. Las normales "hacia el trazo" podían salir invertidas, y la detección de lápiz levantado comparaba
-   contra el grosor global (dominado por el trazo más fuerte): los objetos suaves se reinterpolaban.
-4. Un contorno partido en varios fragmentos no se marcaba como abierto, y "Pieza" en el menú no hacía
-   nada sobre un contorno abierto.
+1. At full resolution (scans at 600+ dpi) graphite looks porous: a pore running through the stroke
+   connects the inside of the part with the paper and the loop disappears. Soft strokes have more pores.
+2. The stroke width was measured on the porous stroke (it came out at half or less).
+3. The normals "towards the stroke" could come out reversed, and the lifted-pencil detection compared
+   against the global width (dominated by the strongest stroke): the soft objects were re-interpolated.
+4. An outline broken into several fragments was not marked as open, and "Part" in the menu did
+   nothing on an open outline.
 """
 
 from pathlib import Path
@@ -22,12 +22,12 @@ from helpers import all_polys, deviation, match
 from calco import curves, imaging, pipeline, synth, topology
 from calco.calib.core import apply_h, from_dpi, from_two_points
 
-REALES = Path(__file__).resolve().parent.parent / "ejemplos" / "reales"
+REALES = Path(__file__).resolve().parent.parent / "examples" / "reales"
 
 
 @pytest.fixture(scope="module")
 def porous_600():
-    """Escaneo a 600 dpi con grafito poroso; dos piezas calcadas con mano mucho más suave."""
+    """600 dpi scan with porous graphite; two parts traced with a much softer hand."""
     sc = synth.Scene(square=None, text=[], faint_pieces=(1, 3), porosity=0.55, gaps_per_piece=0, seed=11,
                      graphite_tone=(0.2, 0.35))
     rgb, info = synth.scan(sc, dpi=600, seed=12)
@@ -42,13 +42,13 @@ def test_porous_highres_scan_keeps_every_piece(porous_600):
     prev = S.compute("preview")
     full = S.compute("full")
     assert len(prev.pieces) == len(gts)
-    assert len(full.pieces) == len(prev.pieces), "lo que se ve en la vista previa debe salir en el resultado final"
+    assert len(full.pieces) == len(prev.pieces), "what the preview shows must be in the final result"
     polys = all_polys(full)
     for g in gts:
         best, iou = match(polys, g)
         assert iou > 0.98
         assert deviation(best, g)["max"] < 0.3
-    # sin tramos "reconstruidos" inventados por los poros
+    # no "rebuilt" sections invented by the pores
     assert sum(len(p.rebuilt_px) for p in full.pieces) <= 2
 
 
@@ -56,7 +56,7 @@ def test_stroke_width_is_measured_through_graphite_pores(porous_600):
     sc, img, info = porous_600
     S = pipeline.Session(img)
     sw = S.width().median_px
-    # los grosores reales del generador están entre 0.45 y 0.65 mm → 10.6 a 15.4 px a 600 dpi
+    # the generator's real widths are between 0.45 and 0.65 mm → 10.6 to 15.4 px at 600 dpi
     assert 7.0 <= sw <= 16.0, f"grosor medido {sw:.1f} px"
 
 
@@ -73,7 +73,7 @@ def test_open_contours_are_reported_and_closed_with_a_click(long_gaps):
     S = pipeline.Session(img)
     S.set_calibration(from_dpi(300, img.gray.shape, confirmed=True))
     r = S.compute("preview")
-    assert len(r.open_groups) >= 2, "cada contorno con huecos largos debe marcarse en rojo"
+    assert len(r.open_groups) >= 2, "every outline with long gaps must be marked in red"
     gts = synth.gt_pieces_mm(sc)
     for g in gts:
         p = g.representative_point()
@@ -88,7 +88,7 @@ def test_open_contours_are_reported_and_closed_with_a_click(long_gaps):
     for g in gts:
         best, iou = match(polys, g)
         assert iou > 0.99
-        assert deviation(best, g)["max"] < 1.0  # huecos de 6-8 mm reconstruidos
+        assert deviation(best, g)["max"] < 1.0  # 6-8 mm gaps rebuilt
 
 
 def test_close_around_inside_a_closed_piece_changes_nothing(scan300):
@@ -99,13 +99,13 @@ def test_close_around_inside_a_closed_piece_changes_nothing(scan300):
     lp = next(l for l in S.topo("preview").loops if l.role == topology.ROLE_PIECE)
     ref = pipeline.to_full([lp.ref], S.f)[0]
     res = S.close_around(*ref)
-    assert res["ok"] and res["uniones"] == 0
+    assert res["ok"] and res["joins"] == 0
     assert S.manual_bridges == []
     assert len(S.compute("preview").pieces) == n
 
 
 def test_normals_point_into_the_stroke_even_if_edge_sits_inside_it():
-    """El borde refinado puede quedar 1-2 px dentro del trazo: las normales deben seguir apuntando a la tinta."""
+    """The refined edge can sit 1-2 px inside the stroke: the normals must still point at the ink."""
     import cv2
 
     ink = np.zeros((200, 200), np.uint8)
@@ -115,13 +115,13 @@ def test_normals_point_into_the_stroke_even_if_edge_sits_inside_it():
     cv2.circle(inside, (100, 100), 63, 1, thickness=-1)
     labels[inside.astype(bool) & ~ink.astype(bool)] = 7
     ang = np.linspace(0, 2 * np.pi, 400, endpoint=False)
-    P = np.stack([100 + 66.0 * np.cos(ang), 100 + 66.0 * np.sin(ang)], 1)  # ~2 px dentro del trazo
+    P = np.stack([100 + 66.0 * np.cos(ang), 100 + 66.0 * np.sin(ang)], 1)  # ~2 px inside the stroke
     n = curves._outward_normals(P, labels, 7)
     radial = (P - 100.0) / np.linalg.norm(P - 100.0, axis=1, keepdims=True)
     assert np.mean(np.sum(n * radial, axis=1) > 0.9) > 0.99
 
 
-# ------------------------------------------------------------------ fotos reales (ejemplos/reales)
+# ------------------------------------------------------------------ real photos (examples/reales)
 def _real(name):
     p = REALES / name
     if not p.exists():
@@ -133,23 +133,23 @@ def _real(name):
 
 
 def test_real_scan_with_faint_and_strong_strokes_keeps_all_four_objects():
-    """Escaneo a ≈730 dpi: cuadro con trazo fuerte, llave inglesa y llave hexagonal pequeña con trazo suave."""
+    """Scan at ≈730 dpi: a square with a strong stroke, an adjustable wrench and a small hex key with a soft stroke."""
     S = _real("escaneo_varios_objetos.jpg")
     prev = S.compute("preview")
     full = S.compute("full")
     assert len(prev.pieces) == 4
-    assert len(full.pieces) == 4, "antes de 1.3 solo quedaba el cuadro (el trazo más fuerte)"
+    assert len(full.pieces) == 4, "before 1.3 only the square was left (the strongest stroke)"
     total = sum(sum(len(c) for c in p.contact_px) for p in full.pieces)
     rebuilt = sum(sum(len(z) for z in p.rebuilt_px) for p in full.pieces)
     assert rebuilt < 0.03 * total
 
 
 def test_real_contrast_filtered_scan_pieces_closed_by_click():
-    """Mismo escaneo pasado por un filtro de alto contraste: los trazos suaves quedan punteados o borrados.
-    La llave inglesa y la hexagonal pequeña no se cierran solas, pero se marcan con un clic."""
+    """Same scan through a high-contrast filter: the soft strokes end up dotted or erased.
+    The adjustable wrench and the small hex key do not close by themselves, but are marked with a click."""
     S = _real("escaneo_varios_objetos_contraste.jpg")
     assert len(S.compute("preview").pieces) == 2
-    for p in ((545, 950), (770, 725)):  # dentro del mango de la llave inglesa / del brazo de la hexagonal
+    for p in ((545, 950), (770, 725)):  # inside the handle of the adjustable wrench / the arm of the hex key
         res = S.close_around(*pipeline.to_full([p], S.f)[0])
         assert res["ok"], res
     assert len(S.compute("preview").pieces) == 4
@@ -160,4 +160,4 @@ def test_real_phone_photo_four_objects_and_no_false_open_contours():
     S = _real("foto_varios_objetos_hoja.jpeg")
     r = S.compute("full")
     assert len(r.pieces) == 4
-    assert r.open_groups == [], "el canto de la hoja contra la mesa no es un contorno abierto"
+    assert r.open_groups == [], "the edge of the sheet against the table is not an open outline"

@@ -34,7 +34,8 @@ def key_literals(text: str, quote: str) -> set[str]:
     """String literals that look like translation keys: dotted, starting with an area of en.json."""
     areas = {k.split(".")[0] for k in load("en") if k != "_meta"}
     found = re.findall(quote + r"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)" + quote, text)
-    return {k for k in found if k.split(".")[0] in areas}
+    files = (".zip", ".svg", ".dxf", ".pdf", ".png", ".json", ".txt")  # file names such as 'report.zip'
+    return {k for k in found if k.split(".")[0] in areas and not k.endswith(files)}
 
 
 @pytest.fixture(scope="module")
@@ -260,27 +261,27 @@ def test_api_same_data_in_every_language(client, tmp_path_factory, monkeypatch):
     rgb, _ = synth.scan(synth.Scene(square=None), dpi=300)
     buf = io.BytesIO()
     Image.fromarray(rgb).save(buf, format="PNG", dpi=(300, 300))
-    sid = client.post("/api/abrir", files={"archivo": ("c.png", buf.getvalue(), "image/png")}).json()["sid"]
+    sid = client.post("/api/open", files={"file": ("c.png", buf.getvalue(), "image/png")}).json()["sid"]
 
     def get(lang=None, **kw):
         params = {"res": "full"} | ({"lang": lang} if lang else {})
-        st = client.get(f"/api/{sid}/estado", params=params, **kw).json()
-        st.pop("tiempos_ms")
+        st = client.get(f"/api/{sid}/state", params=params, **kw).json()
+        st.pop("timings_ms")
         return st
 
     en, es = get(), get(headers={"Accept-Language": "es-CO,es;q=0.9"})
     assert get("zz") == en and get(headers={"Accept-Language": "fr"}) == en
     assert get("es") == es
     changed = _strip_texts(en, es)
-    assert "$.calibracion.etiqueta" in changed and "$.calibracion.avisos[0]" in changed
-    assert en["calibracion"]["etiqueta"] == "Scan (DPI)" and es["calibracion"]["etiqueta"] == "Escaneo (DPI)"
-    assert es["intentos"][0]["motivo"] == "no hay plantilla en la imagen"
+    assert "$.calibration.label" in changed and "$.calibration.warnings[0]" in changed
+    assert en["calibration"]["label"] == "Scan (DPI)" and es["calibration"]["label"] == "Escaneo (DPI)"
+    assert es["attempts"][0]["reason"] == "no hay plantilla en la imagen"
     # errors follow the request language too
-    assert client.get("/api/nada/estado", params={"lang": "es"}).json()["detail"].startswith("La sesión ya no existe")
-    assert client.get("/api/nada/estado").json()["detail"].startswith("The session no longer exists")
+    assert client.get("/api/nada/state", params={"lang": "es"}).json()["detail"].startswith("La sesión ya no existe")
+    assert client.get("/api/nada/state").json()["detail"].startswith("The session no longer exists")
 
 
 def test_template_pdf_language(client):
-    en = client.get("/api/plantilla.pdf?tamano=a4").content
-    es = client.get("/api/plantilla.pdf?tamano=a4&lang=es").content
+    en = client.get("/api/template.pdf?size=a4").content
+    es = client.get("/api/template.pdf?size=a4&lang=es").content
     assert en[:5] == es[:5] == b"%PDF-" and en != es

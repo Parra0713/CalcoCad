@@ -1,5 +1,5 @@
-"""Nivel 0 (hoja de tamaño conocido): detecta los 4 bordes del papel sobre un fondo más oscuro y
-rectifica la hoja completa con el tamaño elegido (A4, Carta, A3 o personalizado)."""
+"""Level 0 (sheet of known size): detects the 4 edges of the paper on a darker background and
+rectifies the whole sheet with the chosen size (A4, Letter, A3 or custom)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from scipy.ndimage import map_coordinates
 from ..i18n import msg
 from .core import Calibration
 
-SIZES = {"carta": (215.9, 279.4), "a4": (210.0, 297.0), "a3": (297.0, 420.0)}
-LABELS = {"carta": "calib.paper.letter", "a4": "calib.paper.a4", "a3": "calib.paper.a3", "personalizado": "calib.paper.custom"}
+SIZES = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "a3": (297.0, 420.0)}
+LABELS = {"letter": "calib.paper.letter", "a4": "calib.paper.a4", "a3": "calib.paper.a3", "custom": "calib.paper.custom"}
 
 
 def label(size_key: str):
@@ -20,17 +20,17 @@ def label(size_key: str):
 
 
 def _order(q: np.ndarray) -> np.ndarray:
-    """Ordena 4 puntos: arriba-izq, arriba-der, abajo-der, abajo-izq."""
+    """Order 4 points: top left, top right, bottom right, bottom left."""
     c = q.mean(0)
     ang = np.arctan2(q[:, 1] - c[1], q[:, 0] - c[0])
-    q = q[np.argsort(ang)]  # empieza en arriba-izq aprox (ángulo más negativo)
+    q = q[np.argsort(ang)]  # starts roughly at top left (most negative angle)
     s = q.sum(1)
     k = int(np.argmin(s))
     return np.roll(q, -k, axis=0)
 
 
 def detect_quad(gray: np.ndarray) -> np.ndarray | None:
-    """Cuadrilátero aproximado de la hoja (px completos) o None si la hoja llena la imagen."""
+    """Approximate quadrilateral of the sheet (full-image px), or None if the sheet fills the image."""
     h, w = gray.shape
     s = min(1.0, 1000.0 / max(h, w))
     small = cv2.resize(gray, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
@@ -55,7 +55,7 @@ def detect_quad(gray: np.ndarray) -> np.ndarray | None:
             break
     if approx is None:
         return None
-    # Si toca el borde de la imagen en más de una esquina, la hoja no se ve completa.
+    # If it touches the image edge at more than one corner, the sheet is not fully visible.
     margin = 3
     touching = np.sum((approx[:, 0] < margin) | (approx[:, 1] < margin) | (approx[:, 0] > small.shape[1] - margin) | (approx[:, 1] > small.shape[0] - margin))
     if touching >= 2:
@@ -111,7 +111,7 @@ def refine_quad(gray: np.ndarray, q: np.ndarray):
     h, w = gray.shape
     r = max(6.0, 0.006 * max(h, w))
     lines = []
-    # el papel está "dentro": con el orden horario (Y abajo) la normal (u_y, -u_x) apunta afuera
+    # the paper is "inside": with clockwise order (Y down) the normal (u_y, -u_x) points outwards
     for i in range(4):
         res = _refine_side(gray, q[i], q[(i + 1) % 4], r)
         if res is None:
@@ -136,26 +136,26 @@ def calibrate(gray: np.ndarray, size_key: str = "auto", custom: tuple | None = N
     rq, resid = refine_quad(gray, q)
     if rq is None:
         return None
-    # lados opuestos promediados: el más corto es el ancho del papel
+    # opposite sides averaged: the shorter one is the paper width
     s01 = (np.linalg.norm(rq[1] - rq[0]) + np.linalg.norm(rq[2] - rq[3])) / 2
     s12 = (np.linalg.norm(rq[2] - rq[1]) + np.linalg.norm(rq[3] - rq[0])) / 2
     aspect = max(s01, s12) / min(s01, s12)
     guessed = None
     if size_key in ("auto", None, ""):
-        # la proporción aparente es solo una pista (la perspectiva la altera); por defecto Carta
-        guessed = "a4" if abs(aspect - 1.414) < abs(aspect - 1.294) - 0.02 else "carta"
+        # the apparent ratio is only a hint (perspective changes it); Letter by default
+        guessed = "a4" if abs(aspect - 1.414) < abs(aspect - 1.294) - 0.02 else "letter"
         size_key = guessed
-    if size_key == "personalizado" and custom and custom[0] > 0 and custom[1] > 0:
+    if size_key == "custom" and custom and custom[0] > 0 and custom[1] > 0:
         W, H = sorted(custom)
     else:
-        W, H = SIZES.get(size_key, SIZES["carta"])
+        W, H = SIZES.get(size_key, SIZES["letter"])
     if s01 <= s12:
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], float)
     else:
         dst = np.array([[0, 0], [H, 0], [H, W], [0, W]], float)
     Hm = cv2.getPerspectiveTransform(rq.astype(np.float32), dst.astype(np.float32)).astype(float)
-    cal = Calibration(level="hoja", H=Hm)
-    # Tolerancia de corte del papel (~±1.5 mm) como distribución uniforme + localización de bordes
+    cal = Calibration(level="sheet", H=Hm)
+    # Paper cutting tolerance (~±1.5 mm) as a uniform distribution + edge location
     cal.sigma_rel = (1.5 / np.sqrt(3)) / max(W, H)
     mpp = float(np.sqrt(abs(np.linalg.det(Hm[:2, :2]))))
     cal.sigma_abs = max(0.05, (resid or 0.5) * mpp)
@@ -169,8 +169,8 @@ def calibrate(gray: np.ndarray, size_key: str = "auto", custom: tuple | None = N
         for t in np.linspace(0, 1, 20, endpoint=False):
             dense.append(a + (b - a) * t)
     cal.work_zone_px = cal.mm_to_px(np.array(dense))
-    cal.details.update({"hoja": label(size_key), "hoja_clave": size_key, "esquinas_px": rq.tolist(),
-                        "proporcion_aparente": round(float(aspect), 3), "centro_px": tuple(rq.mean(0))})
+    cal.details.update({"sheet": label(size_key), "sheet_key": size_key, "corners_px": rq.tolist(),
+                        "apparent_ratio": round(float(aspect), 3), "center_px": tuple(rq.mean(0))})
     cal.warnings.append(msg("calib.warn.sheet_scale", sheet=label(size_key)))
     if guessed:
         cal.warnings.append(msg("calib.warn.sheet_guessed", sheet=label(guessed)))

@@ -21,7 +21,7 @@
       <option value="no" data-i18n="ui.straighten.no">Export without rotating</option>
     </select>
     <select id="dxfStyle" data-i18n-title="ui.dxf_style.title">
-      <option value="polilinea" data-i18n="ui.dxf_style.polyline">DXF with polylines</option>
+      <option value="polyline" data-i18n="ui.dxf_style.polyline">DXF with polylines</option>
       <option value="spline" data-i18n="ui.dxf_style.spline">DXF with splines</option>
     </select>
     <button class="btn" id="btnSvg" disabled data-i18n="ui.export_svg">Export SVG</button>
@@ -38,15 +38,15 @@
       <h2 data-i18n="ui.cal.heading">Calibration</h2>
       <div id="calInfo" class="calinfo empty" data-i18n="ui.cal.empty">Open an image to start.</div>
       <div class="row wrap">
-        <button class="btn small" data-tool="clic_cuadro" data-i18n="ui.cal.click_square" data-i18n-title="ui.cal.click_square.title">Click on square</button>
-        <button class="btn small" data-tool="esquinas" data-i18n="ui.cal.corners" data-i18n-title="ui.cal.corners.title">4 corners</button>
-        <button class="btn small" data-tool="dos_puntos" data-i18n="ui.cal.two_points" data-i18n-title="ui.cal.two_points.title">2 points</button>
+        <button class="btn small" data-tool="click_square" data-i18n="ui.cal.click_square" data-i18n-title="ui.cal.click_square.title">Click on square</button>
+        <button class="btn small" data-tool="corners" data-i18n="ui.cal.corners" data-i18n-title="ui.cal.corners.title">4 corners</button>
+        <button class="btn small" data-tool="two_points" data-i18n="ui.cal.two_points" data-i18n-title="ui.cal.two_points.title">2 points</button>
         <button class="btn small ghost" id="btnAutoCal" data-i18n="ui.cal.auto">Automatic</button>
       </div>
       <div class="grid2">
         <label><span data-i18n="ui.cal.square_side">Square side (mm)</span><input type="number" id="refSize" step="0.1" min="1" value="20"></label>
         <label><span data-i18n="ui.cal.measure_on">Measure the side on</span>
-          <select id="sqConv"><option value="eje" data-i18n="ui.cal.conv.axis">the stroke centre line</option><option value="interior" data-i18n="ui.cal.conv.inner">the inner edge</option><option value="exterior" data-i18n="ui.cal.conv.outer">the outer edge</option></select>
+          <select id="sqConv"><option value="centerline" data-i18n="ui.cal.conv.axis">the stroke centre line</option><option value="interior" data-i18n="ui.cal.conv.inner">the inner edge</option><option value="exterior" data-i18n="ui.cal.conv.outer">the outer edge</option></select>
         </label>
       </div>
       <details>
@@ -55,7 +55,7 @@
           <label><span data-i18n="ui.cal.dpi">Resolution (dpi)</span><input type="number" id="dpiIn" step="1" min="50" placeholder="300"></label>
           <div class="end"><button class="btn small" id="btnDpi" data-i18n="ui.cal.use_dpi">Use dpi</button></div>
           <label><span data-i18n="ui.cal.sheet">Sheet</span>
-            <select id="paperSize"><option value="carta" data-i18n="ui.paper.letter">Letter</option><option value="a4" data-i18n="ui.paper.a4">A4</option><option value="a3" data-i18n="ui.paper.a3">A3</option><option value="personalizado" data-i18n="ui.paper.custom">Custom</option></select>
+            <select id="paperSize"><option value="letter" data-i18n="ui.paper.letter">Letter</option><option value="a4" data-i18n="ui.paper.a4">A4</option><option value="a3" data-i18n="ui.paper.a3">A3</option><option value="custom" data-i18n="ui.paper.custom">Custom</option></select>
           </label>
           <div class="end"><button class="btn small" id="btnPaper" data-i18n="ui.cal.use_sheet">Use the sheet</button></div>
           <label class="custom" hidden><span data-i18n="ui.cal.width">Width (mm)</span><input type="number" id="paperW" step="0.1"></label>
@@ -64,7 +64,7 @@
       </details>
       <details id="calLogBox"><summary data-i18n="ui.cal.attempts">Automatic attempts</summary><ul id="calLog" class="log"></ul></details>
       <p class="hint"><span data-i18n="ui.cal.template_hint">Marker template (the most accurate reference):</span>
-        <a class="tpl" data-size="carta" href="/api/plantilla.pdf?tamano=carta" data-i18n="ui.paper.letter">Letter</a>, <a class="tpl" data-size="a4" href="/api/plantilla.pdf?tamano=a4" data-i18n="ui.paper.a4">A4</a>, <a class="tpl" data-size="a3" href="/api/plantilla.pdf?tamano=a3" data-i18n="ui.paper.a3">A3</a>.
+        <a class="tpl" data-size="letter" href="/api/plantilla.pdf?tamano=carta" data-i18n="ui.paper.letter">Letter</a>, <a class="tpl" data-size="a4" href="/api/plantilla.pdf?tamano=a4" data-i18n="ui.paper.a4">A4</a>, <a class="tpl" data-size="a3" href="/api/plantilla.pdf?tamano=a3" data-i18n="ui.paper.a3">A3</a>.
         <span data-i18n="ui.cal.template_print">Print it at 100 %.</span></p>
     </section>
 
@@ -89,13 +89,13 @@
         <label><span data-i18n="ui.geo.mode">Mode</span>
           <select id="mode">
             <option value="replica" data-i18n="ui.mode.replica">Copy</option>
-            <option value="pared_interior" data-i18n="ui.mode.inner_wall">Inner wall</option>
-            <option value="pared_exterior" data-i18n="ui.mode.outer_wall">Outer wall</option>
+            <option value="inner_wall" data-i18n="ui.mode.inner_wall">Inner wall</option>
+            <option value="outer_wall" data-i18n="ui.mode.outer_wall">Outer wall</option>
             <option value="literal" data-i18n="ui.mode.literal">Literal stroke</option>
           </select>
         </label>
         <label id="literalBox" hidden><span data-i18n="ui.geo.line">Line</span>
-          <select id="literalEdge"><option value="eje" data-i18n="ui.edge.axis">stroke centre line</option><option value="interior" data-i18n="ui.edge.inner">inner edge</option><option value="exterior" data-i18n="ui.edge.outer">outer edge</option></select>
+          <select id="literalEdge"><option value="centerline" data-i18n="ui.edge.axis">stroke centre line</option><option value="interior" data-i18n="ui.edge.inner">inner edge</option><option value="exterior" data-i18n="ui.edge.outer">outer edge</option></select>
         </label>
         <label id="wallBox" hidden><span data-i18n="ui.geo.wall">Wall (mm)</span><input type="number" id="wall" step="0.1" min="0.2" value="2"></label>
       </div>
@@ -109,7 +109,7 @@
           <select id="join"><option value="mitre" data-i18n="ui.join.mitre">sharp</option><option value="round" data-i18n="ui.join.round">rounded</option></select>
         </label>
         <label><span data-i18n="ui.geo.curves">Curves</span>
-          <select id="output"><option value="bezier" data-i18n="ui.output.bezier">Bézier (≤ 0.05 mm)</option><option value="polilinea" data-i18n="ui.output.polyline">dense polyline</option></select>
+          <select id="output"><option value="bezier" data-i18n="ui.output.bezier">Bézier (≤ 0.05 mm)</option><option value="polyline" data-i18n="ui.output.polyline">dense polyline</option></select>
         </label>
         <label class="check"><input type="checkbox" id="snapGeo"> <span data-i18n="ui.geo.snap">Exact lines, arcs and circles</span></label>
         <label><span data-i18n="ui.geo.tolerance">Tolerance (mm)</span><input type="number" id="snapTol" step="0.01" min="0.01" value="0.08"></label>
@@ -122,11 +122,11 @@
       <div class="readout" id="biasInfo" data-i18n="ui.bias.none">No profile.</div>
       <div class="row wrap">
         <label class="check"><input type="checkbox" id="biasOn"> <span data-i18n="ui.bias.compensate">Compensate</span></label>
-        <button class="btn small" data-tool="sesgo" data-i18n="ui.bias.measure" data-i18n-title="ui.bias.measure.title">Measure with a known object</button>
+        <button class="btn small" data-tool="bias" data-i18n="ui.bias.measure" data-i18n-title="ui.bias.measure.title">Measure with a known object</button>
         <button class="btn small ghost" id="btnBiasReset" data-i18n="ui.bias.reset">Reset</button>
       </div>
       <div class="grid2" id="biasForm" hidden>
-        <label><span data-i18n="ui.bias.object">Object</span><select id="biasKind"><option value="circulo" data-i18n="ui.bias.kind.circle">circle (coin)</option><option value="rectangulo" data-i18n="ui.bias.kind.rect">rectangle (block)</option></select></label>
+        <label><span data-i18n="ui.bias.object">Object</span><select id="biasKind"><option value="circle" data-i18n="ui.bias.kind.circle">circle (coin)</option><option value="rectangle" data-i18n="ui.bias.kind.rect">rectangle (block)</option></select></label>
         <label><span data-i18n="ui.bias.real_size">Real size (mm)</span><input type="text" id="biasDims" data-i18n-placeholder="ui.bias.real_size.placeholder" placeholder="e.g. 23.3 or 20 × 20"></label>
       </div>
     </section>
@@ -139,8 +139,8 @@
       <div class="grid2">
         <label><span data-i18n="ui.holes.size">Diameter / width (mm)</span><input type="number" id="holeSize" step="0.05" min="0.2" value="3"></label>
         <div class="row end">
-          <button class="btn small" data-tool="agujero" data-i18n="ui.holes.circle">Circle</button>
-          <button class="btn small" data-tool="ranura" data-i18n="ui.holes.slot">Slot</button>
+          <button class="btn small" data-tool="hole" data-i18n="ui.holes.circle">Circle</button>
+          <button class="btn small" data-tool="slot" data-i18n="ui.holes.slot">Slot</button>
         </div>
       </div>
       <div id="holeList" class="list small"></div>
@@ -150,10 +150,10 @@
 
   <main class="stage">
     <div class="toolbar" role="toolbar" data-i18n-aria-label="ui.toolbar" aria-label="Tools">
-      <button class="tool active" data-tool="navegar" data-i18n="ui.tool.move" data-i18n-title="ui.tool.move.title">Move</button>
-      <button class="tool" data-tool="medir" data-i18n="ui.tool.measure" data-i18n-title="ui.tool.measure.title">Measure</button>
-      <button class="tool" data-tool="unir" data-i18n="ui.tool.join" data-i18n-title="ui.tool.join.title">Join</button>
-      <button class="tool" id="btnLupa" data-i18n="ui.tool.magnifier" data-i18n-title="ui.tool.magnifier.title">Magnifier</button>
+      <button class="tool active" data-tool="move" data-i18n="ui.tool.move" data-i18n-title="ui.tool.move.title">Move</button>
+      <button class="tool" data-tool="measure" data-i18n="ui.tool.measure" data-i18n-title="ui.tool.measure.title">Measure</button>
+      <button class="tool" data-tool="join" data-i18n="ui.tool.join" data-i18n-title="ui.tool.join.title">Join</button>
+      <button class="tool" id="btnMagnifier" data-i18n="ui.tool.magnifier" data-i18n-title="ui.tool.magnifier.title">Magnifier</button>
       <span class="sep"></span>
       <button class="tool" id="btnFit" data-i18n="ui.tool.fit" data-i18n-title="ui.tool.fit.title">Fit</button>
       <select id="viewMode" data-i18n-title="ui.view.title">
@@ -169,7 +169,7 @@
     <div class="viewers" id="viewers">
       <div class="viewer" id="vPhoto">
         <canvas id="cPhoto"></canvas>
-        <canvas id="cLupa" class="lupa" width="230" height="230" hidden></canvas>
+        <canvas id="cMagnifier" class="magnifier" width="230" height="230" hidden></canvas>
         <div class="drop" id="drop"><p data-i18n="ui.drop">Drop the photo or scan of the tracing here</p><p class="muted" data-i18n="ui.drop.formats">JPG, PNG, TIFF, HEIC (iPhone), WEBP</p></div>
       </div>
       <div class="viewer" id="vMask"><canvas id="cMask"></canvas><span class="vlabel" data-i18n="ui.mask_label">Stroke mask</span></div>
@@ -184,9 +184,9 @@
 </div>
 
 <div class="menu" id="roleMenu" hidden>
-  <button data-rol="pieza" data-i18n="ui.role_menu.piece">Part</button>
-  <button data-rol="agujero" data-i18n="ui.role_menu.hole">Hole</button>
-  <button data-rol="ignorado" data-i18n="ui.role_menu.ignored">Not a part</button>
+  <button data-rol="piece" data-i18n="ui.role_menu.piece">Part</button>
+  <button data-rol="hole" data-i18n="ui.role_menu.hole">Hole</button>
+  <button data-rol="ignored" data-i18n="ui.role_menu.ignored">Not a part</button>
   <button data-rol="auto" data-i18n="ui.role_menu.auto">Automatic</button>
 </div>
 

@@ -1,5 +1,5 @@
-"""Etapa 1: carga, normalización, segmentación, regla de contacto, exportación y calibración por DPI y
-por 2 puntos. Criterio: desviación del contorno ≤ 0.15 mm en escaneos a 300 dpi."""
+"""Stage 1: loading, normalisation, segmentation, contact rule, export and calibration by DPI and
+by 2 points. Criterion: outline deviation ≤ 0.15 mm on scans at 300 dpi."""
 
 import io
 import xml.etree.ElementTree as ET
@@ -28,9 +28,9 @@ def test_contour_deviation_scan(request, fixture, tol):
     polys = all_polys(r)
     for g in synth.gt_pieces_mm(sc):
         best, iou = match(polys, g)
-        assert best is not None and iou > 0.98, "pieza no encontrada"
+        assert best is not None and iou > 0.98, "part not found"
         dev = deviation(best, g)
-        assert dev["max"] <= tol, f"desviación máx {dev['max']:.3f} mm > {tol}"
+        assert dev["max"] <= tol, f"max deviation {dev['max']:.3f} mm > {tol}"
         assert dev["mean"] <= 0.05
 
 
@@ -46,8 +46,8 @@ def test_scale_error_dpi(scan300):
 
 
 def test_holes_and_contact_rule(scan300):
-    """Los agujeros trazados por dentro se detectan como agujeros (borde exterior del anillo) y
-    las piezas como interior del anillo exterior. Lo verifica el número de agujeros por pieza."""
+    """Holes traced from inside are detected as holes (outer edge of the ring) and the parts as
+    the inside of the outer ring. The number of holes per part checks it."""
     sc, img, _ = scan300
     S = _session(img, 300)
     r = S.compute("full")
@@ -86,7 +86,7 @@ def test_two_point_calibration(scan300):
     S.set_calibration(cal)
     r = S.compute("full")
     for g in synth.gt_pieces_mm(sc):
-        # sin registro absoluto: comparar áreas (escala) es suficiente aquí
+        # no absolute registration: comparing areas (scale) is enough here
         areas = [p.area for p in all_polys(r)]
         k = int(np.argmin([abs(a - g.area) for a in areas]))
         assert abs(np.sqrt(areas[k] / g.area) - 1) < 0.005
@@ -108,7 +108,7 @@ def test_exif_orientation(tmp_path):
     arr[:, :10] = 255
     im = Image.fromarray(arr)
     exif = im.getexif()
-    exif[0x0112] = 6  # rotar 90° horario al mostrar
+    exif[0x0112] = 6  # rotate 90° clockwise on display
     p = tmp_path / "rot.jpg"
     im.save(p, exif=exif)
     li = imaging.load_image(str(p))
@@ -133,7 +133,7 @@ def test_svg_export_units_and_paths(scan300):
         assert p.attrib["fill-rule"] == "evenodd" and p.attrib["stroke"] == "none"
         assert d.count("M") == d.count("Z"), "toda subruta debe estar cerrada"
         assert p.attrib["id"]
-    # El ancho del SVG refleja la extensión real de las piezas (+ márgenes de 2 mm)
+    # The SVG width reflects the real extent of the parts (+ 2 mm margins)
     from shapely.ops import unary_union
 
     gt = unary_union(synth.gt_pieces_mm(sc))
@@ -145,16 +145,16 @@ def test_dxf_export(scan300):
     sc, img, _ = scan300
     S = _session(img, 300)
     r = S.compute("full")
-    for style in ("polilinea", "spline"):
+    for style in ("polyline", "spline"):
         data = export.to_dxf([p.final for p in r.pieces], style=style)
         doc = ezdxf.read(io.StringIO(data.decode("utf-8")))
         assert doc.header["$INSUNITS"] == 4
         layers = {e.dxf.layer for e in doc.modelspace()}
         assert len(layers) == len(sc.pieces)
-        if style == "polilinea":
+        if style == "polyline":
             pls = doc.modelspace().query("LWPOLYLINE")
             assert all(pl.closed for pl in pls)
-            # extensión en X del DXF igual a la del dibujo
+            # X extent of the DXF equal to the drawing's
             xs = [v[0] for pl in pls for v in pl.get_points("xy")]
             from shapely.ops import unary_union
 
@@ -163,13 +163,13 @@ def test_dxf_export(scan300):
 
 
 def test_open_contour_is_reported():
-    """Un contorno con un hueco demasiado grande para cerrarse solo no se convierte en pieza en
-    silencio: aparece en la lista de trazos abiertos para unir con un clic."""
+    """An outline with a gap too large to close by itself does not silently become a part: it
+    shows up in the list of open strokes to join with a click."""
     from shapely.geometry import box
 
     sc = synth.Scene(pieces=[box(20, 20, 80, 70)], square=None, text=[], gaps_per_piece=0)
     rgb, _ = synth.scan(sc, dpi=200)
-    # abrir un hueco de 9 mm en el lado superior
+    # open a 9 mm gap on the top side
     px = 200 / 25.4
     rgb[int(15 * px):int(25 * px), int(45 * px):int(54 * px)] = 235
     img = imaging.from_array(rgb, dpi=200)
@@ -202,10 +202,10 @@ def test_preview_slider_speed(scan300):
     S = _session(img, 300)
     S.compute("preview")
     worst = 0.0
-    for kw in ({"sensitivity": 0.55}, {"smoothing_mm": 0.2}, {"holgura_mm": 0.3}, {"sensitivity": 0.45}):
+    for kw in ({"sensitivity": 0.55}, {"smoothing_mm": 0.2}, {"clearance_mm": 0.3}, {"sensitivity": 0.45}):
         S.set_params(**kw)
         t = time.perf_counter()
         S.compute("preview")
         worst = max(worst, time.perf_counter() - t)
-    # En la vista previa: el criterio del documento es < 150 ms. Margen para máquinas de CI lentas.
+    # In the preview: the original requirement is < 150 ms. Margin for slow CI machines.
     assert worst < 0.3

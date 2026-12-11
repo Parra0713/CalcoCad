@@ -1,13 +1,13 @@
-"""Geometría en milímetros: suavizado con esquinas vivas, agujeros insertados, sesgo del lápiz,
-modos (réplica / paredes / trazo literal) y holgura, y ajuste final a Bézier o primitivas.
+"""Geometry in millimetres: smoothing that keeps sharp corners, inserted holes, pencil bias,
+modes (copy / walls / literal stroke) and clearance, and the final fit to Bézier curves or primitives.
 
-Convención de holgura (positiva = más juego en la interfaz de ensamble):
-- Réplica: holgura > 0 achica el contorno exterior y agranda los agujeros  → P.buffer(-h)
-- Pared interior: holgura > 0 achica el contorno exterior; la pared mantiene su espesor t.
-- Pared exterior: holgura > 0 agranda la cavidad donde entra la pieza; la pared mantiene t.
-- Trazo literal: sin holgura.
-El sesgo del lápiz (perfil) se aplica antes de la holgura, con la misma dirección física: un calco
-que salió `b` mm más grande por lado se corrige con P.buffer(-b).
+Clearance convention (positive = more play at the assembly interface):
+- Copy: clearance > 0 shrinks the outer outline and enlarges the holes  → P.buffer(-h)
+- Inner wall: clearance > 0 shrinks the outer outline; the wall keeps its thickness t.
+- Outer wall: clearance > 0 enlarges the cavity the part goes into; the wall keeps t.
+- Literal stroke: no clearance.
+The pencil bias (profile) is applied before the clearance, in the same physical direction: a tracing
+that came out `b` mm larger per side is corrected with P.buffer(-b).
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ from shapely.validation import make_valid
 from . import curves
 from .i18n import Msg, msg
 
-MODES = ("replica", "pared_interior", "pared_exterior", "literal")
+MODES = ("replica", "inner_wall", "outer_wall", "literal")
 # translation keys of the mode names (the same ones the interface shows)
 MODE_LABELS = {
     "replica": "ui.mode.replica",
-    "pared_interior": "ui.mode.inner_wall",
-    "pared_exterior": "ui.mode.outer_wall",
+    "inner_wall": "ui.mode.inner_wall",
+    "outer_wall": "ui.mode.outer_wall",
     "literal": "ui.mode.literal",
 }
 
@@ -41,27 +41,27 @@ def mode_label(mode: str):
 class GeomParams:
     smoothing_mm: float = 0.15
     mode: str = "replica"
-    literal_edge: str = "eje"  # eje | interior | exterior
+    literal_edge: str = "centerline"  # centerline | interior | exterior
     wall_mm: float = 2.0
-    holgura_mm: float = 0.0
-    join: str = "mitre"  # mitre (afilada) | round (redondeada)
-    bias_mm: float = 0.0  # sesgo del lápiz ya decidido (0 si el perfil está desactivado)
+    clearance_mm: float = 0.0
+    join: str = "mitre"  # mitre (sharp) | round (rounded)
+    bias_mm: float = 0.0  # pencil bias already decided (0 if the profile is off)
     corner_angle_deg: float = 30.0
     sharpen_corners: bool = True
     bezier_tol_mm: float = 0.05
-    output: str = "bezier"  # bezier | polilinea
+    output: str = "bezier"  # bezier | polyline
     snap_enabled: bool = False
     snap_tol_mm: float = 0.08
     stroke_w_mm: float = 0.5
-    preview: bool = False  # vista previa: paso más grueso y sin ajuste Bézier (solo para dibujar)
-    px_mm: float = 0.1  # tamaño del píxel (mm) en la resolución con la que se extrajo el contorno
+    preview: bool = False  # preview: coarser step and no Bézier fit (only for drawing)
+    px_mm: float = 0.1  # pixel size (mm) at the resolution the outline was extracted from
 
 
 @dataclass
 class InsertedHole:
-    kind: str  # "circulo" | "ranura"
+    kind: str  # "circle" | "slot"
     c1: tuple[float, float]  # px
-    size_mm: float  # diámetro (círculo) o ancho (ranura)
+    size_mm: float  # diameter (circle) or width (slot)
     c2: tuple[float, float] | None = None
     id: int = 0
 
@@ -71,13 +71,13 @@ class FinalPiece:
     id: int
     loop_id: int
     name: str
-    polygons: list[Polygon]  # geometría final exportable (mm)
-    paths: list[list[list[tuple]]]  # por polígono: [exterior, agujeros...] cada uno lista de segmentos
-    contact: Polygon | None  # contorno de contacto antes de sesgo/holgura (mm)
+    polygons: list[Polygon]  # final exportable geometry (mm)
+    paths: list[list[list[tuple]]]  # per polygon: [outer, holes...] each a list of segments
+    contact: Polygon | None  # contact outline before bias/clearance (mm)
     inserted: list[Polygon] = field(default_factory=list)
     snap_report: list[dict] = field(default_factory=list)
     warnings: list[Msg] = field(default_factory=list)
-    fill: bool = True  # False en modo trazo literal (se exporta como línea)
+    fill: bool = True  # False in literal stroke mode (exported as a line)
 
     @property
     def bounds(self):
@@ -107,7 +107,7 @@ def _clean(g) -> list[Polygon]:
 
 
 def _ring_ok(P) -> bool:
-    """Un anillo utilizable: al menos 4 puntos finitos, perímetro y área no nulos."""
+    """A usable ring: at least 4 finite points, non-zero perimeter and area."""
     P = np.asarray(P, float)
     if P.ndim != 2 or len(P) < 4 or not np.isfinite(P).all():
         return False
@@ -115,8 +115,8 @@ def _ring_ok(P) -> bool:
 
 
 def process_ring(P_mm: np.ndarray, p: GeomParams, gap_mask: np.ndarray | None = None) -> tuple[np.ndarray, list[int]]:
-    """Suavizado en mm conservando esquinas. Devuelve el anillo denso y los índices de esquina.
-    `gap_mask` marca los puntos que vienen de un puente (hueco del lápiz) y se reinterpolan."""
+    """Smoothing in mm that keeps corners. Returns the dense ring and the corner indices.
+    `gap_mask` marks the points that come from a bridge (a pencil gap) and are re-interpolated."""
     if gap_mask is not None and gap_mask.any():
         w = max(p.stroke_w_mm, 0.1)
         P_mm = curves.fill_masked_spans(P_mm, gap_mask, win=max(0.8, 3.0 * w), straight_tol=max(0.025, 0.05 * w, 0.3 * p.px_mm),
@@ -137,11 +137,11 @@ def process_ring(P_mm: np.ndarray, p: GeomParams, gap_mask: np.ndarray | None = 
 
 
 def ring_to_segments(P: np.ndarray, p: GeomParams, report: list | None = None) -> list[tuple]:
-    """Anillo final denso → trayectoria (Bézier, polilínea o primitivas)."""
+    """Dense final ring → path (Bézier, polyline or primitives)."""
     per = curves.ring_length(P)
     step = float(np.clip(per / 20000.0, 0.02, 0.05))
     R = curves.resample(P, step)
-    # Círculo prácticamente exacto (agujero insertado o snap previo): arcos exactos.
+    # Practically exact circle (inserted hole or earlier snap): exact arcs.
     if len(R) > 20:
         c, r, dev = curves.fit_circle(R)
         if dev <= 0.004:
@@ -151,15 +151,15 @@ def ring_to_segments(P: np.ndarray, p: GeomParams, report: list | None = None) -
             return [("A", a, b, c, r, ccw), ("A", b, a, c, r, ccw)]
     w = max(p.stroke_w_mm, 0.1)
     corners = curves.detect_corners(R, step, max(0.6, 2.5 * w), p.corner_angle_deg)
-    if p.output == "polilinea":
+    if p.output == "polyline":
         return _polyline_segments(R, corners)
-    # El snap geométrico se evalúa siempre (para mostrar la desviación antes de aplicarlo) y solo se
-    # aplica si el usuario lo activó.
+    # The geometric snap is always evaluated (to show the deviation before applying it) and only
+    # applied if the user turned it on.
     segs, rep = curves.snap_primitives(R, corners, p.snap_tol_mm, min_len=max(0.5, 2 * w))
     if report is not None:
         for e in rep:
-            e["candidato"] = e["aplicado"]
-            e["aplicado"] = bool(e["aplicado"] and p.snap_enabled)
+            e["candidate"] = e["applied"]
+            e["applied"] = bool(e["applied"] and p.snap_enabled)
         report.extend(rep)
     if p.snap_enabled and segs is not None:
         if all(s is not None for s in segs):
@@ -188,7 +188,7 @@ def _polyline_segments(R: np.ndarray, corners: list[int]) -> list[tuple]:
 
 def inserted_polygon(h: InsertedHole, to_mm) -> Polygon:
     c1 = to_mm(np.array([h.c1]))[0]
-    if h.kind == "ranura" and h.c2 is not None:
+    if h.kind == "slot" and h.c2 is not None:
         c2 = to_mm(np.array([h.c2]))[0]
         return LineString([tuple(c1), tuple(c2)]).buffer(h.size_mm / 2.0, quad_segs=64, cap_style="round")
     return Point(tuple(c1)).buffer(h.size_mm / 2.0, quad_segs=96)
@@ -201,17 +201,17 @@ def apply_mode(P: Polygon, p: GeomParams) -> list[Polygon]:
         if P is None:
             return []
     if p.mode == "replica":
-        if abs(p.holgura_mm) > 1e-9:
-            return _clean(P.buffer(-p.holgura_mm, **j))
+        if abs(p.clearance_mm) > 1e-9:
+            return _clean(P.buffer(-p.clearance_mm, **j))
         return _clean(P)
-    if p.mode == "pared_interior":
-        S = P.buffer(-p.holgura_mm, **j) if abs(p.holgura_mm) > 1e-9 else P
+    if p.mode == "inner_wall":
+        S = P.buffer(-p.clearance_mm, **j) if abs(p.clearance_mm) > 1e-9 else P
         inner = S.buffer(-p.wall_mm, **j)
         return _clean(S.difference(inner))
-    if p.mode == "pared_exterior":
+    if p.mode == "outer_wall":
         C = Polygon(P.exterior)
-        if abs(p.holgura_mm) > 1e-9:
-            C = C.buffer(p.holgura_mm, **j)
+        if abs(p.clearance_mm) > 1e-9:
+            C = C.buffer(p.clearance_mm, **j)
         outer = C.buffer(p.wall_mm, **j)
         return _clean(outer.difference(C))
     return _clean(P)
@@ -230,7 +230,7 @@ def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: lis
                 gap_masks: list[np.ndarray] | None = None) -> FinalPiece:
     warnings: list[Msg] = []
     gm = gap_masks or [None] * (1 + len(holes_mm))
-    name = name or f"pieza_{piece_id}"
+    name = name or f"part_{piece_id}"
     if not _ring_ok(outer_mm):
         return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=[msg("piece.warn.degenerate_small")])
     R, _ = process_ring(outer_mm, p, gm[0])
@@ -239,7 +239,7 @@ def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: lis
         return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=[msg("piece.warn.degenerate_small")])
     contact_list = _clean(Polygon(R, [h for h in hole_rings if _ring_ok(h)]))
     if not contact_list:
-        return FinalPiece(piece_id, loop_id, name or f"pieza_{piece_id}", [], [], None, warnings=[msg("piece.warn.degenerate")])
+        return FinalPiece(piece_id, loop_id, name or f"part_{piece_id}", [], [], None, warnings=[msg("piece.warn.degenerate")])
     contact = max(contact_list, key=lambda g: g.area)
 
     ins_polys = []
@@ -262,28 +262,28 @@ def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: lis
     report: list[dict] = []
     paths = []
     if p.preview:
-        return FinalPiece(piece_id, loop_id, name or f"pieza_{piece_id}", polys, [], contact,
+        return FinalPiece(piece_id, loop_id, name or f"part_{piece_id}", polys, [], contact,
                           inserted=ins_polys, snap_report=[], warnings=warnings)
     for poly in polys:
-        poly = shapely.geometry.polygon.orient(poly, sign=-1.0)  # exterior horario en Y abajo = antihorario visual
+        poly = shapely.geometry.polygon.orient(poly, sign=-1.0)  # outer clockwise with Y down = counterclockwise on screen
         rings = [ring_to_segments(np.asarray(poly.exterior.coords)[:-1], p, report)]
         for it in poly.interiors:
             rings.append(ring_to_segments(np.asarray(it.coords)[:-1], p, report))
         paths.append(rings)
-    fp = FinalPiece(piece_id, loop_id, name or f"pieza_{piece_id}", polys, paths, contact,
+    fp = FinalPiece(piece_id, loop_id, name or f"part_{piece_id}", polys, paths, contact,
                     inserted=ins_polys, snap_report=report, warnings=warnings)
     return fp
 
 
 def literal_piece(piece_id: int, loop_id: int, rings_mm: list[np.ndarray], p: GeomParams, name: str = "") -> FinalPiece:
-    """Trazo literal: curvas cerradas sin relleno (eje o bordes del trazo). Sin holgura."""
+    """Literal stroke: closed curves without fill (centre line or stroke edges). No clearance."""
     paths = []
     polys = []
     for r in rings_mm:
         R, _ = process_ring(r, p)
         paths.append([ring_to_segments(R, p)])
         polys.append(Polygon(R))
-    return FinalPiece(piece_id, loop_id, name or f"trazo_{piece_id}", _clean(MultiPolygon(polys)) if polys else [],
+    return FinalPiece(piece_id, loop_id, name or f"stroke_{piece_id}", _clean(MultiPolygon(polys)) if polys else [],
                       paths, None, fill=False)
 
 

@@ -1,10 +1,10 @@
-"""Casos sacados de fotos reales que fallaban (versión 1.0):
+"""Cases taken from real photos that failed (version 1.0):
 
-1. Papel con textura fuerte y zonas planas (tachaduras): el ruido se estimaba sobre las zonas planas,
-   el umbral quedaba bajísimo y la textura entera se volvía "trazo".
-2. Bordes nítidos de sombras y tachaduras: el fondo suavizado dejaba un halo que parecía un trazo.
-3. Dos cuadros de referencia superpuestos: ningún lazo era un cuadrado y la calibración no los veía.
-4. Un error interno (anillo con menos de 4 puntos) al mover un control tumbaba toda la petición.
+1. Strongly textured paper and flat areas (scribbles): the noise was estimated on the flat areas,
+   the threshold ended up very low and the whole texture turned into "stroke".
+2. Sharp edges of shadows and scribbles: the smoothed background left a halo that looked like a stroke.
+3. Two overlapping reference squares: no loop was a square and the calibration did not see them.
+4. An internal error (a ring with fewer than 4 points) when moving a control brought down the whole request.
 """
 
 import numpy as np
@@ -27,7 +27,7 @@ def test_textured_paper_masks_and_shadow_edges_are_not_ink(hard_photo):
     S = pipeline.Session(img)
     S.set_calibration(from_two_points((0, 0), (1000, 0), 100.0, img.gray.shape))
     r = S.compute("preview")
-    # sin "trazos" falsos: ningún extremo suelto que unir y la tinta es una fracción pequeña de la imagen
+    # no false "strokes": no loose end to join and the ink is a small fraction of the image
     assert r.open_groups == []
     assert r.topo.ink.mean() < 0.03
     pieces_and_squares = [l for l in r.topo.loops if l.role == topology.ROLE_PIECE and l.listed]
@@ -40,21 +40,21 @@ def test_overlapping_squares_are_found_and_user_picks_one(hard_photo):
     cal = S.auto_calibrate()
     assert cal is None, "dos cuadros plausibles: no debe elegir solo"
     assert len(S.square_candidates) == 2
-    assert S.calib_log[-1]["motivo"].key == "calib.log.many_squares"
-    # clic sobre el trazo del cuadro de 20 mm (lado superior)
+    assert S.calib_log[-1]["reason"].key == "calib.log.many_squares"
+    # click on the stroke of the 20 mm square (top side)
     (cx, cy), side, _ = sc.square
     p = apply_h(info["H_mm_to_px"], np.array([[cx - 6.0, cy - side / 2]]))[0]
     res = S.calib_click(*p)
     assert res is not None
     cal = S.calib_confirm_click()
-    assert cal.level == "clic"
+    assert cal.level == "click"
     r = S.compute("full")
-    # los lazos de los dos cuadros cruzados no son piezas
+    # the loops of the two crossed squares are not parts
     assert len(r.pieces) == len(sc.pieces)
     polys = all_polys(r)
     err = _scale_err(polys, synth.gt_pieces_mm(sc))
     assert err < 0.01
-    assert 100 * err <= cal.uncertainty_mm(100.0), "la incertidumbre informada debe cubrir el error"
+    assert 100 * err <= cal.uncertainty_mm(100.0), "the reported uncertainty must cover the error"
     reg, _ = rigid_register(polys, synth.gt_pieces_mm(sc))
     for g in synth.gt_pieces_mm(sc):
         best, iou = match(reg, g)
@@ -69,8 +69,8 @@ def test_click_on_the_other_square_picks_that_one(hard_photo):
     (cx, cy), side, _ = sc.extra_squares[0]
     p = apply_h(info["H_mm_to_px"], np.array([[cx + side / 2, cy + 4.0]]))[0]
     res = S.calib_click(*p)
-    sides = sorted(c["lado_px"] for c in S.square_candidates)
-    assert res is not None and res["lado_px"] == pytest.approx(sides[0], rel=0.01)
+    sides = sorted(c["side_px"] for c in S.square_candidates)
+    assert res is not None and res["side_px"] == pytest.approx(sides[0], rel=0.01)
 
 
 def test_degenerate_contour_does_not_crash():
@@ -85,14 +85,14 @@ def test_degenerate_contour_does_not_crash():
 def test_override_on_tiny_loop_is_ignored():
     ink = np.zeros((60, 60), bool)
     ink[10:50, 10:50] = True
-    ink[12:48, 12:48] = False  # anillo
+    ink[12:48, 12:48] = False  # ring
     ink[29:32, 29] = True
     ink[29:32, 31] = True
     ink[29, 29:32] = True
-    ink[31, 29:32] = True  # anillito con un hueco de 1 px en el medio
+    ink[31, 29:32] = True  # small ring with a 1 px gap in the middle
     t = topology.build(ink, 2.0)
     tiny = [l for l in t.loops if l.area_px < 5]
-    assert tiny, "el caso de prueba debe tener un lazo diminuto"
+    assert tiny, "the test case must have a tiny loop"
     topology.apply_overrides(t, [(30.0, 30.0, topology.ROLE_PIECE)])
     assert all(l.role != topology.ROLE_PIECE for l in tiny)
 
@@ -103,7 +103,7 @@ def test_session_survives_role_override_then_sensitivity_change(scan300):
     sc, img, _ = scan300
     S = pipeline.Session(img)
     S.set_calibration(from_dpi(300, img.gray.shape, confirmed=True))
-    # marcar como pieza un punto cualquiera del papel y luego mover mucho la sensibilidad
+    # mark any paper point as a part and then move the sensitivity a lot
     S.set_role(900.0, 700.0, topology.ROLE_PIECE)
     for sens in (0.1, 0.5, 0.95):
         S.set_params(sensitivity=sens)

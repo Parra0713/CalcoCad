@@ -1,11 +1,11 @@
-"""Sesión de trabajo: pipeline por etapas con caché.
+"""Working session: a staged pipeline with a cache.
 
-Cada etapa se cachea por la tupla de parámetros que la afectan. Mover un deslizador recalcula solo
-desde la etapa afectada. La vista previa trabaja sobre una copia reducida (lado mayor ≈ 1600 px);
-calibrar y exportar usa la resolución completa.
+Each stage is cached by the tuple of parameters that affect it. Moving a slider recomputes only from
+the affected stage on. The preview works on a reduced copy (long side ≈ 1600 px); calibrating and
+exporting use the full resolution.
 
-Todas las coordenadas que entran o salen de la sesión (clics, overlays) están en píxeles de la
-imagen COMPLETA (centro de píxel en enteros).
+Every coordinate that enters or leaves the session (clicks, overlays) is in pixels of the FULL image
+(pixel centres on integers).
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ class Params:
     min_piece_mm: float = 2.0
     smoothing_mm: float = 0.15
     mode: str = "replica"
-    literal_edge: str = "eje"
+    literal_edge: str = "centerline"
     wall_mm: float = 2.0
-    holgura_mm: float = 0.0
+    clearance_mm: float = 0.0
     join: str = "mitre"
     bias_enabled: bool = False
     corner_angle_deg: float = 30.0
@@ -50,11 +50,11 @@ class Params:
     snap_enabled: bool = False
     snap_tol_mm: float = 0.08
     ref_size_mm: float = 20.0
-    square_convention: str = "eje"  # eje | interior | exterior
-    paper_size: str = "auto"  # auto | carta | a4 | a3 | personalizado
+    square_convention: str = "centerline"  # centerline | interior | exterior
+    paper_size: str = "auto"  # auto | letter | a4 | a3 | custom
     paper_custom_mm: tuple = (0.0, 0.0)
-    dxf_style: str = "polilinea"
-    straighten: str = "auto"  # auto (giro mínimo) | horizontal (lado largo horizontal) | no
+    dxf_style: str = "polyline"
+    straighten: str = "auto"  # auto (smallest rotation) | horizontal (long side horizontal) | no
 
 
 class LRU:
@@ -80,7 +80,7 @@ class LRU:
 
 
 class _ZoneTest:
-    """Prueba punto-en-polígono para la zona de trabajo (px completos)."""
+    """Point-in-polygon test for the work area (full-image px)."""
 
     def __init__(self, poly: np.ndarray):
         self.poly = np.asarray(poly, np.float32).reshape(-1, 1, 2)
@@ -90,8 +90,8 @@ class _ZoneTest:
 
 
 def _drop_border_ink(ink: np.ndarray) -> np.ndarray:
-    """Quita la tinta grande que toca el borde de la imagen (mesa, sombra, borde del papel): una pieza
-    debe estar completa dentro de la foto."""
+    """Remove large ink touching the image edge (table, shadow, paper edge): a part has to be
+    completely inside the photo."""
     h, w = ink.shape
     n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     if n <= 1:
@@ -106,9 +106,9 @@ def _drop_border_ink(ink: np.ndarray) -> np.ndarray:
 
 
 def grain_sigma_for(width_px: float) -> float:
-    """Sigma del suavizado anti-grano para un trazo de `width_px` px: ~15 % del grosor, entre 0.6 y 3 px.
-    Con un trazo bien resuelto (≥ 4 px) el suavizado casi no cambia su ancho a media altura, pero cierra
-    los poros del grano que lo atraviesan."""
+    """Sigma of the anti-grain smoothing for a stroke of `width_px` px: ~15 % of the width, between 0.6
+    and 3 px. With a well-resolved stroke (≥ 4 px) the smoothing barely changes its half-height width,
+    but it closes the grain pores that run through it."""
     return float(np.clip(0.15 * width_px, 0.6, 3.0))
 
 
@@ -123,9 +123,9 @@ def to_res(pts, s: float) -> np.ndarray:
 @dataclass
 class PieceResult:
     final: FinalPiece
-    contact_px: list[np.ndarray]  # anillos de contacto (completa, px)
+    contact_px: list[np.ndarray]  # contact rings (full resolution, px)
     loop: topology.Loop
-    rebuilt_px: list[np.ndarray] = field(default_factory=list)  # tramos reconstruidos (huecos del lápiz)
+    rebuilt_px: list[np.ndarray] = field(default_factory=list)  # rebuilt sections (pencil gaps)
 
 
 @dataclass
@@ -152,7 +152,7 @@ class Session:
             size = (max(1, int(round(w * f))), max(1, int(round(h * f))))
             self.prev_gray = cv2.resize(img.gray, size, interpolation=cv2.INTER_AREA)
             self.prev_rgb = cv2.resize(img.rgb, size, interpolation=cv2.INTER_AREA)
-            # el factor real puede diferir ligeramente por el redondeo del tamaño
+            # the real factor can differ slightly because the size is rounded
             self.f = size[0] / w
         else:
             self.prev_gray, self.prev_rgb = img.gray, img.rgb
@@ -163,7 +163,7 @@ class Session:
         self._hole_seq = 0
         self.calib: calcore.Calibration | None = None
         self.calib_log: list[dict] = []
-        self.calib_locked = False  # True cuando el usuario eligió un nivel manual
+        self.calib_locked = False  # True when the user chose a manual level
         self.l2_candidate: dict | None = None
         self.markers: dict | None = None
         self.paper: dict | None = None
@@ -171,17 +171,17 @@ class Session:
         from . import profile as _prof
 
         prof = _prof.load()
-        self.bias_profile_mm: float = float(prof.get("sesgo_mm", 0.0))
+        self.bias_profile_mm: float = float(prof.get("bias_mm", 0.0))
         self._c = {k: LRU(3) for k in ("norm", "ink", "width", "gaps", "topo", "pieces")}
-        self.params = replace(self.params, bias_enabled=bool(prof.get("activo", False)))
+        self.params = replace(self.params, bias_enabled=bool(prof.get("enabled", False)))
         self._w_hint: float | None = None
-        self._paper_quad = "pendiente"
+        self._paper_quad = "pending"
         self.square_ref = None
         self.square_stroke = None
         self.square_candidates: list[dict] = []
         self.last_result: Result | None = None
 
-    # ------------------------------------------------------------------ resoluciones
+    # ------------------------------------------------------------------ resolutions
     def scale(self, res: str) -> float:
         return 1.0 if res == "full" else self.f
 
@@ -191,9 +191,9 @@ class Session:
     def rgb(self, res: str) -> np.ndarray:
         return self.img.rgb if res == "full" else self.prev_rgb
 
-    # ------------------------------------------------------------------ etapas
+    # ------------------------------------------------------------------ stages
     def w_hint_prev(self) -> float:
-        """Grosor aproximado (px de vista previa) de una pasada de sondeo con parámetros por defecto."""
+        """Approximate width (preview px) from a probing pass with default parameters."""
         if self._w_hint is None:
             n0 = normalize(self.prev_gray, self.prev_rgb)
             low, high = segment.thresholds(0.5)
@@ -220,11 +220,11 @@ class Session:
             low, high = segment.thresholds(self.params.sensitivity)
             Dn = nm.Dn
             if sg > 0:
-                # A resolución completa el grafito se ve granulado: el trazo queda lleno de poros que
-                # conectan el interior de la pieza con el papel y el lazo "se fuga". La vista previa no lo
-                # sufre porque la reducción promedia el grano; aquí se hace lo mismo con un suavizado
-                # proporcional al grosor del trazo. Solo afecta a QUÉ es tinta (la topología): el borde de
-                # contacto se sigue ubicando con el Dn original en curves.refine_edge.
+                # At full resolution graphite looks grainy: the stroke is full of pores that connect the
+                # inside of the part with the paper and the loop "leaks". The preview does not suffer from it
+                # because the reduction averages the grain; here the same is done with a smoothing proportional
+                # to the stroke width. It only affects WHAT is ink (the topology): the contact edge is still
+                # located with the original Dn in curves.refine_edge.
                 Dn = cv2.GaussianBlur(Dn, (0, 0), sg)
             ink = segment.hysteresis(Dn, low, high)
             s = self.scale(res)
@@ -234,17 +234,17 @@ class Session:
         return v
 
     def grain_sigma(self, res: str) -> float:
-        """Suavizado (px) contra el grano del grafito al segmentar. 0 en la vista previa (la reducción
-        INTER_AREA ya promedia el grano) y cuando la vista previa es la imagen completa."""
+        """Smoothing (px) against the graphite grain when segmenting. 0 in the preview (the INTER_AREA
+        reduction already averages the grain) and when the preview is the full image."""
         if res != "full" or self.f >= 0.95:
             return 0.0
         return grain_sigma_for(self.width().median_px)
 
     def width(self) -> segment.StrokeWidth:
-        """Grosor del trazo en px de la imagen completa. Si la vista previa está muy reducida (trazos de
-        1-2 px, mal medibles), se mide a resolución completa en recortes alrededor del trazo."""
-        # El grosor se mide una vez (sensibilidad por defecto): no depende del deslizador y así mover la
-        # sensibilidad no paga la medición a resolución completa.
+        """Stroke width in full-image px. If the preview is heavily reduced (strokes of 1-2 px, hard to
+        measure), it is measured at full resolution on crops around the stroke."""
+        # The width is measured once (default sensitivity): it does not depend on the slider, so moving the
+        # sensitivity does not pay for the full-resolution measurement.
         zkey = id(self.calib) if self.calib is not None and self.calib.work_zone_px is not None else 0
         key = (self.params.ignore_color, zkey)
         v = self._c["width"].get(key)
@@ -266,8 +266,8 @@ class Session:
         return self._c["width"].put(key, v)
 
     def _width_full_crops(self, ink_p: np.ndarray, n_crops: int = 10, R: int = 120):
-        """Mide el grosor a resolución completa en recortes centrados en trazos largos y delgados
-        (no en marcadores, texto ni manchas)."""
+        """Measure the width at full resolution on crops centred on long, thin strokes
+        (not on markers, text or smudges)."""
         from skimage.morphology import skeletonize
 
         n, lab, st, _ = cv2.connectedComponentsWithStats(ink_p.astype(np.uint8), connectivity=8)
@@ -297,8 +297,8 @@ class Session:
                 continue
             nm = normalize(crop, None)
             lx, ly = cx - x0, cy - y0
-            # El grano del grafito llena el trazo de poros y el grosor medido sale a la mitad. Se mide
-            # con el mismo suavizado anti-grano que usará la segmentación, ajustado en dos pasadas.
+            # The graphite grain fills the stroke with pores and the measured width comes out halved. It is
+            # measured with the same anti-grain smoothing the segmentation will use, adjusted in two passes.
             vv = None
             sg = 1.0
             for _ in range(2):
@@ -322,7 +322,7 @@ class Session:
 
     @staticmethod
     def _crop_width_samples(Dn, low, high, lx, ly, skeletonize):
-        """Distancias al borde sobre el esqueleto del trazo más cercano a (lx, ly) en un recorte."""
+        """Distances to the edge on the skeleton of the stroke nearest to (lx, ly) in a crop."""
         ink = segment.hysteresis(Dn, low, high)
         nn, lb = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
         yy, xx = np.nonzero(ink)
@@ -332,7 +332,7 @@ class Session:
         if (xx[k] - lx) ** 2 + (yy[k] - ly) ** 2 > 100:
             return None
         comp = lb == lb[yy[k], xx[k]]
-        # poros cerrados dentro del trazo (grano del grafito): se rellenan para no medir la mitad del grosor
+        # closed pores inside the stroke (graphite grain): filled so as not to measure half the width
         holes = (~comp).astype(np.uint8)
         nh, lh, sth, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
         if nh > 1:
@@ -373,7 +373,7 @@ class Session:
         else:
             gp = self.gaps("preview")
             auto = [b for b in gp.bridges if b.kind != "manual"]
-            # puentes de la vista previa llevados a la resolución completa + manuales (ya en completa)
+            # preview bridges brought to full resolution + manual ones (already at full resolution)
             ink = segment.draw_bridges(self.zoned_ink("full"), auto, 1.0 / self.f, wfull)
             ink = segment.draw_bridges(ink, self.manual_bridges, 1.0, wfull)
             v = segment.GapResult(ink=ink, bridges=[Bridge(tuple(to_full([b.p1], self.f)[0]), tuple(to_full([b.p2], self.f)[0]), b.kind, b.width / self.f) for b in auto] + list(self.manual_bridges),
@@ -382,7 +382,7 @@ class Session:
         return self._c["gaps"].put(key, v)
 
     def paper_quad(self) -> np.ndarray | None:
-        """Contorno de la hoja si se ve completa sobre un fondo más oscuro (px completos)."""
+        """Outline of the sheet if it is fully visible on a darker background (full-image px)."""
         if isinstance(self._paper_quad, str):
             from .calib import paper
 
@@ -394,16 +394,16 @@ class Session:
         return self._paper_quad
 
     def zone_mask(self, res: str) -> np.ndarray | None:
-        """Zona donde pueden estar las piezas: la zona de trabajo de la plantilla (más 3 mm de margen) o
-        la hoja detectada (sin su borde). Fuera de ella la tinta no cuenta: así ni los marcadores, ni la
-        regla impresa, ni el borde del papel contra la mesa se confunden con piezas."""
+        """Area where the parts can be: the template's work area (plus a 3 mm margin) or the detected
+        sheet (without its edge). Ink outside it does not count: that way neither the markers, nor the
+        printed ruler, nor the edge of the paper against the table are mistaken for parts."""
         s = self.scale(res)
         h, w = self.gray(res).shape
         poly, margin = None, 0.0
         if self.calib is not None and self.calib.work_zone_px is not None:
             poly = self.calib.work_zone_px
-            # plantilla: se tolera calcar hasta 3 mm fuera del recuadro; hoja: ya viene recortada del borde
-            margin = 3.0 / max(self.calib.mm_per_px(), 1e-9) if self.calib.level == "marcadores" else 0.0
+            # template: tracing up to 3 mm outside the frame is tolerated; sheet: already trimmed from the edge
+            margin = 3.0 / max(self.calib.mm_per_px(), 1e-9) if self.calib.level == "markers" else 0.0
         else:
             q = self.paper_quad()
             if q is not None:
@@ -452,18 +452,18 @@ class Session:
         return self._c["topo"].put(key, t)
 
     def _preview_barrier(self, ink_full: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-        """Lo que el usuario ve en la vista previa es lo que se exporta. A resolución completa el grafito
-        puede verse poroso (escaneos de 600+ dpi) y un poro que atraviesa el trazo une el interior de la
-        pieza con el papel: el lazo "se fuga" y la pieza desaparece del resultado final.
+        """What the user sees in the preview is what gets exported. At full resolution graphite can look
+        porous (scans at 600+ dpi) and a pore running through the stroke connects the inside of the part
+        with the paper: the loop "leaks" and the part disappears from the final result.
 
-        1. Alrededor de los trazos de cada lazo útil de la vista previa (pieza, agujero, cuadro, también
-           los marcados a mano) se hace un cierre morfológico pequeño (≈ medio píxel de la vista previa).
-           Rellena poros y cortes de 1-2 px sin mover los bordes del trazo. Ese relleno cuenta como trazo
-           (no como "reconstruido").
-        2. Si aun así algún lazo se fuga, solo para ese trazo se dibuja su EJE (esqueleto de la vista
-           previa) como línea de 1 px, únicamente donde hay trazo cerca. Eso sí cuenta como reconstruido.
+        1. Around the strokes of each useful preview loop (part, hole, square, also those marked by hand)
+   a small morphological closing is done (≈ half a preview pixel). It fills pores and 1-2 px
+   cuts without moving the stroke edges. That fill counts as stroke
+   (not as "rebuilt").
+        2. If a loop still leaks, for that stroke only its CENTRE LINE (skeleton of the preview) is drawn
+   as a 1 px line, only where there is stroke nearby. That does count as rebuilt.
 
-        Devuelve (tinta, máscara del relleno del paso 1)."""
+        Returns (ink, mask of the step 1 fill)."""
         from skimage.morphology import skeletonize
 
         tp = self.topo("preview")
@@ -478,7 +478,7 @@ class Session:
         ring_mask = lut[tp.ink_labels]
         if tp.ink is not None:
             ring_mask &= tp.ink
-        # 1. cierre local
+        # 1. local closing
         rc = int(np.ceil(0.5 / self.f)) + 1
         zone = cv2.resize(ring_mask.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
         kz = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rc + 1, 2 * rc + 1))
@@ -492,7 +492,7 @@ class Session:
         fill[Y0:Y1, X0:X1] = closed & ~sub.astype(bool) & zsub
         out = ink_full | fill
 
-        # 2. ¿algún lazo se sigue fugando al fondo?
+        # 2. does any loop still leak into the background?
         _, lab = cv2.connectedComponents((~out).astype(np.uint8), connectivity=4)
         bg = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])).tolist())
         leaking = set()
@@ -523,9 +523,9 @@ class Session:
         return out, fill
 
     def _repair_full_gaps(self, t_full, ink_full, w, min_d):
-        """Un hueco de 1-2 px puede desaparecer al reducir la imagen: la vista previa ve el lazo cerrado
-        pero a resolución completa queda abierto. Se cierra localmente (recorte alrededor del lazo de la
-        vista previa) con el mismo criterio de unión de extremos."""
+        """A 1-2 px gap can disappear when the image is reduced: the preview sees the loop closed but at
+        full resolution it stays open. It is closed locally (crop around the preview loop) with the same
+        end-joining criterion."""
         tp = self.topo("preview")
         repaired = False
         ink = ink_full.copy()
@@ -537,7 +537,7 @@ class Session:
             lab = int(t_full.nonink_labels[int(round(ref[1])), int(round(ref[0]))])
             area_prev = lp.area_px / self.f ** 2
             if lab in t_full.by_label and t_full.by_label[lab].area_px < 3.0 * area_prev:
-                continue  # el lazo existe también a resolución completa
+                continue  # the loop also exists at full resolution
             x0, y0, x1, y1 = lp.bbox
             m = 4 * w + 4
             X0, Y0 = int(max(0, (x0 - 1) / self.f - m)), int(max(0, (y0 - 1) / self.f - m))
@@ -568,8 +568,8 @@ class Session:
                 main.reason = msg("topo.reason.calib_square")
                 main.listed = True
         if cal.calib_stroke_px is not None:
-            # Todos los lazos que encierra el mismo trazo del cuadro (si el cuadro se cruza con otro o con
-            # una línea, su interior queda partido en varios lazos) tampoco son piezas.
+            # Every loop enclosed by the same stroke of the square (if the square crosses another one or a
+            # line, its inside is split into several loops) is not a part either.
             w = self.width().median_px * s
             lab = topology.ink_label_near(t, to_res([cal.calib_stroke_px], s)[0], 2.0 * w + 3)
             if lab:
@@ -583,13 +583,13 @@ class Session:
                         lp.reason = msg("topo.reason.calib_part")
                         lp.listed = False
 
-    # ------------------------------------------------------------------ geometría
+    # ------------------------------------------------------------------ geometry
     def geom_params(self) -> GeomParams:
         p = self.params
         mpp = self.mm_per_px_full() or 0.1
         w_mm = self.width().median_px * mpp
         return GeomParams(smoothing_mm=p.smoothing_mm, mode=p.mode, literal_edge=p.literal_edge, wall_mm=p.wall_mm,
-                          holgura_mm=p.holgura_mm if p.mode != "literal" else 0.0, join=p.join,
+                          clearance_mm=p.clearance_mm if p.mode != "literal" else 0.0, join=p.join,
                           bias_mm=self.bias_profile_mm if (p.bias_enabled and p.mode != "literal") else 0.0,
                           corner_angle_deg=p.corner_angle_deg, sharpen_corners=p.sharpen_corners,
                           bezier_tol_mm=p.bezier_tol_mm, output=p.output, snap_enabled=p.snap_enabled,
@@ -609,13 +609,13 @@ class Session:
         t0 = time.perf_counter()
         tm = {}
         nm = self.norm(res)
-        tm["normalizacion"] = time.perf_counter() - t0
+        tm["normalization"] = time.perf_counter() - t0
         t1 = time.perf_counter()
         gp = self.gaps(res)
-        tm["segmentacion"] = time.perf_counter() - t1
+        tm["segmentation"] = time.perf_counter() - t1
         t1 = time.perf_counter()
         topo = self.topo(res)
-        tm["topologia"] = time.perf_counter() - t1
+        tm["topology"] = time.perf_counter() - t1
         if self.calib is None:
             res_obj = Result(res=res, topo=topo, gaps=gp, pieces=[], timings=tm,
                              warnings=[msg("result.warn.uncalibrated")])
@@ -631,7 +631,7 @@ class Session:
             cached = self._build_pieces(res, topo, nm, gparams, s)
             self._c["pieces"].put(key, cached)
         pieces = cached
-        tm["geometria"] = time.perf_counter() - t1
+        tm["geometry"] = time.perf_counter() - t1
         tm["total"] = time.perf_counter() - t0
         out = Result(res=res, topo=topo, gaps=gp, pieces=pieces, timings=tm)
         out.open_groups = self._open_groups(gp, topo, res)
@@ -650,11 +650,11 @@ class Session:
         masks = topology.piece_masks(topo)
         self.gaps(res)
         w_res = self.width().median_px * s
-        added = topo.ink & ~self.zoned_ink(res)  # píxeles que pusieron los puentes
+        added = topo.ink & ~self.zoned_ink(res)  # pixels added by the bridges
         if getattr(topo, "pore_fill", None) is not None:
-            added &= ~topo.pore_fill  # poros del grano rellenados: son trazo, no reconstrucción
+            added &= ~topo.pore_fill  # grain pores that were filled: they are stroke, not rebuilt
         zone_path = _ZoneTest(self.calib.work_zone_px) if (self.calib is not None and self.calib.work_zone_px is not None
-                                                           and self.calib.level == "marcadores") else None
+                                                           and self.calib.level == "markers") else None
         if added.any():
             added = cv2.dilate(added.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
         for i, pm in enumerate(masks, start=1):
@@ -670,9 +670,9 @@ class Session:
                     mt = curves.thin_backing_mask(rr, topo.ink, topo.nonink_labels, pm.loop.label, w_res)
                     gmasks.append(mb if mt is None else (mt if mb is None else (mb | mt)))
                 fp = build_piece(i, pm.loop.id, to_mm(outer_px), [to_mm(h) for h in holes_px], gparams, self.inserted, to_mm,
-                                 name=f"pieza_{i}", gap_masks=gmasks)
-            except Exception as e:  # una pieza problemática no debe tumbar las demás
-                fp = FinalPiece(i, pm.loop.id, f"pieza_{i}", [], [], None,
+                                 name=f"part_{i}", gap_masks=gmasks)
+            except Exception as e:  # a problematic part must not bring down the others
+                fp = FinalPiece(i, pm.loop.id, f"part_{i}", [], [], None,
                                 warnings=[msg("piece.warn.build_failed", error=f"{type(e).__name__}: {e}")])
             fp.warnings.extend(pm.loop.warnings)
             if zone_path is not None:
@@ -691,7 +691,7 @@ class Session:
 
     @staticmethod
     def _added_mask(ring_res: np.ndarray, added: np.ndarray, w_res: float) -> np.ndarray | None:
-        """Puntos del anillo que tocan tinta puesta por un puente (y un margen a cada lado)."""
+        """Ring points that touch ink added by a bridge (plus a margin on each side)."""
         if not added.any():
             return None
         xi = np.clip(np.round(ring_res[:, 0]).astype(int), 0, added.shape[1] - 1)
@@ -712,9 +712,9 @@ class Session:
                 continue
             inner = self._loop_inner(topo, nm, lp)
             rings = []
-            if edge in ("interior", "eje"):
+            if edge in ("interior", "centerline"):
                 rings_in = inner
-            if edge in ("exterior", "eje"):
+            if edge in ("exterior", "centerline"):
                 outer = self._ring_outer(topo, nm, lp.ring)
             if edge == "interior":
                 rings = rings_in
@@ -728,7 +728,7 @@ class Session:
             rings_px = [self._ring_px(r, s) for r in rings if r is not None and len(r) > 8]
             if not rings_px:
                 continue
-            fp = literal_piece(len(out) + 1, lp.id, [self.calib.px_to_mm(r) for r in rings_px], gparams, name=f"trazo_{len(out) + 1}")
+            fp = literal_piece(len(out) + 1, lp.id, [self.calib.px_to_mm(r) for r in rings_px], gparams, name=f"stroke_{len(out) + 1}")
             out.append(PieceResult(final=fp, contact_px=rings_px, loop=lp))
         return out
 
@@ -752,7 +752,7 @@ class Session:
         return curves.refine_edge(c, nm.Dn, topo.ink_labels, ring_label, region_is_ink=True)
 
     def _open_groups(self, gp: segment.GapResult, topo: topology.Topology, res: str) -> list[dict]:
-        """Trazos abiertos: extremos sin pareja agrupados por componente. Se proponen para unir."""
+        """Open strokes: unpaired ends grouped by component. Offered for joining."""
         s = self.scale(res)
         groups: dict[int, list] = {}
         if res == "full":
@@ -760,8 +760,8 @@ class Session:
         else:
             ends = [(*to_full([(x, y)], s)[0], c) for x, y, c in gp.open_ends]
         w = self.width().median_px
-        # Un trazo que sale por el borde de la foto (canto de la hoja contra la mesa, sombra) no es el
-        # contorno de una pieza: una pieza tiene que estar completa dentro de la imagen.
+        # A stroke that runs off the edge of the photo (edge of the sheet against the table, a shadow) is not
+        # the outline of a part: a part has to be completely inside the image.
         H, W = self.full_shape
         mb = max(3.0, 2.0 * w)
         border_comps = {c for x, y, c in ends if x < mb or y < mb or x > W - 1 - mb or y > H - 1 - mb}
@@ -781,23 +781,23 @@ class Session:
                 continue
             ext = diag.get(c, 0.0)
             if ext < min_extent:
-                continue  # texto, cotas o garabatos: no parecen el contorno de una pieza
+                continue  # text, dimensions or doodles: they do not look like the outline of a part
             P = np.array(pts)
             d = np.linalg.norm(P[:, None] - P[None], axis=2)
             np.fill_diagonal(d, np.inf)
             i, j = np.unravel_index(np.argmin(d), d.shape)
             if d[i, j] > 0.35 * ext:
                 continue
-            out.append({"extremos": P.tolist(), "par": [P[i].tolist(), P[j].tolist()], "distancia_px": float(d[i, j])})
+            out.append({"ends": P.tolist(), "par": [P[i].tolist(), P[j].tolist()], "distance_px": float(d[i, j])})
             reported.add(c)
         out.extend(self._open_fragment_groups(ends, gp.open_dirs, diag, reported, w, min_extent, topo, s))
         return out
 
     def _open_fragment_groups(self, ends, dirs, diag, reported, w, min_extent, topo, s) -> list[dict]:
-        """Contornos partidos en VARIOS fragmentos (trazo débil o punteado). Cada fragmento por sí solo es
-        corto o casi recto y no se reconoce como "contorno abierto"; aquí se encadenan los fragmentos
-        cuyos extremos se apuntan entre sí, y si la cadena tiene tamaño de pieza se marca en rojo con el
-        hueco más corto como unión propuesta. Los extremos que ya cerraron un lazo no cuentan."""
+        """Outlines broken into SEVERAL fragments (faint or dotted stroke). Each fragment on its own is
+        short or almost straight and is not recognised as an "open outline"; here the fragments whose ends
+        point at each other are chained, and if the chain is the size of a part it is marked in red with
+        the shortest gap as the proposed join. Ends that already closed a loop do not count."""
         if len(ends) < 2 or len(dirs) != len(ends):
             return []
         idx = [k for k, e in enumerate(ends) if e[2] not in reported and diag.get(e[2], 0.0) >= 4.0 * w]
@@ -853,15 +853,15 @@ class Session:
             ext = float(np.hypot(*(Q.max(0) - Q.min(0))))
             if ext < min_extent:
                 continue
-            # si el hueco ya está dentro de un lazo cerrado (p. ej. un garabato dentro de la pieza), no se ofrece
+            # if the gap is already inside a closed loop (e.g. a doodle inside the part), it is not offered
             mid = to_res([(P[a] + P[b]) / 2.0], s)[0]
             lp = topo.loop_at(*mid)
             if lp is not None and lp.role in (topology.ROLE_PIECE, topology.ROLE_HOLE, topology.ROLE_CALIB):
                 continue
-            out.append({"extremos": Q.tolist(), "par": [P[a].tolist(), P[b].tolist()], "distancia_px": float(d)})
+            out.append({"ends": Q.tolist(), "par": [P[a].tolist(), P[b].tolist()], "distance_px": float(d)})
         return out
 
-    # ------------------------------------------------------------------ acciones del usuario
+    # ------------------------------------------------------------------ user actions
     def set_params(self, **kw) -> None:
         with self.lock:
             cur = asdict(self.params)
@@ -894,26 +894,26 @@ class Session:
             self.manual_bridges.append(Bridge((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), "manual"))
 
     def close_around(self, x: float, y: float) -> dict:
-        """"Esta es una pieza" sobre un punto que no está dentro de ningún lazo cerrado (el contorno quedó
-        abierto: trazo débil, punteado o con huecos largos). Busca los trazos que rodean el punto y une
-        sus extremos sueltos, del hueco más corto al más largo, hasta que el punto quede encerrado. Las
-        uniones se guardan como uniones manuales (se ven y se pueden quitar). Coordenadas en px completos.
+        """Marking "this is a part" on a point that is not inside any closed loop (the outline was left
+        open: faint or dotted stroke, or long gaps). Finds the strokes around the point and joins
+        their loose ends, from the shortest gap to the longest, until the point is enclosed. The
+        joins are stored as manual joins (visible and removable). Coordinates in full-image px.
 
-        Si el clic cae sobre el trazo (piezas delgadas en la vista previa), se prueban los puntos de papel
-        más cercanos alrededor y se elige el contorno cerrado más pequeño."""
+        If the click lands on the stroke (thin parts in the preview), the nearest paper points around it
+        are tried and the smallest closed outline is chosen."""
         with self.lock:
             f = self.f
             t = self.topo("preview")
             p = to_res([(x, y)], f)[0]
             lp = t.loop_at(*p)
             if lp is not None and int(t.nonink_labels[int(round(p[1])), int(round(p[0]))]) in t.by_label:
-                return {"ok": True, "uniones": 0, "motivo": msg("close.inside")}
+                return {"ok": True, "joins": 0, "reason": msg("close.inside")}
             ink = t.ink if t.ink is not None else self.gaps("preview").ink
             H, W = ink.shape
             w = max(1.0, self.width().median_px * f)
             px, py = int(round(p[0])), int(round(p[1]))
             if not (0 <= px < W and 0 <= py < H):
-                return {"ok": False, "uniones": 0, "motivo": msg("close.outside_image")}
+                return {"ok": False, "joins": 0, "reason": msg("close.outside_image")}
             starts = [(px, py)]
             if ink[py, px]:
                 starts = []
@@ -941,7 +941,7 @@ class Session:
             if best is None:
                 if not starts:
                     last = msg("close.click_inside")
-                return {"ok": False, "uniones": 0, "motivo": last}
+                return {"ok": False, "joins": 0, "reason": last}
             chosen, _area, (sx, sy), (X0, Y0) = best
             for b in chosen:
                 p1 = to_full([(b.p1[0] + X0, b.p1[1] + Y0)], f)[0]
@@ -950,12 +950,12 @@ class Session:
             fx, fy = to_full([(sx, sy)], f)[0]
             self.overrides.append((float(fx), float(fy), topology.ROLE_PIECE))
             reason = msg("close.closed", n=len(chosen)) if chosen else msg("close.marked")
-            return {"ok": True, "uniones": len(chosen), "motivo": reason}
+            return {"ok": True, "joins": len(chosen), "reason": reason}
 
     @staticmethod
     def _plan_close(ink: np.ndarray, px: int, py: int, w: float):
-        """Uniones (en coordenadas de un recorte) que encierran el punto (px, py) de la vista previa.
-        Devuelve (uniones, área encerrada, punto, origen del recorte) o un texto con el motivo del fallo."""
+        """Joins (in the coordinates of a crop) that enclose the preview point (px, py).
+        Returns (joins, enclosed area, point, crop origin) or a Msg with the reason it failed."""
         H, W = ink.shape
         n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
         rmax = int(0.6 * max(H, W))
@@ -991,15 +991,15 @@ class Session:
         if not (X0 <= px < X1 and Y0 <= py < Y1):
             return msg("close.not_enclosed")
         sub = np.isin(lab[Y0:Y1, X0:X1], comps)
-        # extremos sueltos de esos trazos (sin pelitos ni horquillas)
+        # loose ends of those strokes (without hairs or forks)
         g = segment.close_gaps(sub, w, 1.0)
         E = np.array([(e[0], e[1]) for e in g.open_ends], float).reshape(-1, 2)
         Ec = [e[2] for e in g.open_ends]
         dirs = list(g.open_dirs)
         if len(E) < 2:
             return msg("close.no_ends")
-        # Unir un fragmento consigo mismo (cerrar una "C") solo si es el único fragmento con extremos
-        # sueltos. Si hay varios, esa cuerda recortaría la pieza: hay que unir fragmentos entre sí.
+        # Join a fragment with itself (closing a "C") only if it is the only fragment with loose
+        # ends. If there are several, that chord would cut into the part: fragments must be joined together.
         single = len(set(Ec)) == 1
         diag = float(np.hypot(X1 - X0, Y1 - Y0))
         cand = []
@@ -1015,7 +1015,7 @@ class Session:
                 ci = float(np.dot(dirs[i], u))
                 cj = float(np.dot(dirs[j], -u))
                 if ci < -0.3 or cj < -0.3:
-                    continue  # extremos que se dan la espalda
+                    continue  # ends facing away from each other
                 cand.append((d * (2.5 - ci - cj), i, j))
         cand.sort()
         lx, ly = px - X0, py - Y0
@@ -1028,7 +1028,7 @@ class Session:
             trial = cur.copy()
             segment._draw(trial, [b], 1.0, w)
             if trial[ly, lx]:
-                continue  # la unión pasaría por encima del punto marcado
+                continue  # the join would run over the marked point
             used.update((i, j))
             chosen.append(b)
             cur = trial
@@ -1057,7 +1057,7 @@ class Session:
 
     def set_calibration(self, cal: calcore.Calibration | None, locked: bool = True) -> None:
         with self.lock:
-            # el cuadro dibujado detectado antes sigue sin ser pieza aunque se calibre por otro medio
+            # the drawn square detected earlier is still not a part even if another method calibrates
             if cal is not None and cal.calib_loop_ref is None and getattr(self, "square_ref", None) is not None:
                 cal.calib_loop_ref = self.square_ref
                 cal.calib_stroke_px = self.square_stroke
@@ -1067,8 +1067,8 @@ class Session:
                 self._c[k].clear()
 
     def auto_calibrate(self) -> calcore.Calibration | None:
-        """Cascada automática (niveles 0 y 1). Aunque gane otro nivel, busca el cuadro dibujado para
-        excluirlo de las piezas y usarlo como verificación cruzada de la escala."""
+        """Automatic cascade (levels 0 and 1). Even if another level wins, it looks for the drawn square to
+        exclude it from the parts and use it as a cross-check of the scale."""
         from .calib import auto, square
 
         with self.lock:
@@ -1078,7 +1078,7 @@ class Session:
                 self._c[k].clear()
             cal, log = auto.run(self.img, self, self.params)
             if cal is not None and cal.level != "auto":
-                self.calib = cal  # para que la búsqueda del cuadro ya excluya lo de fuera de la zona
+                self.calib = cal  # so the square search already excludes what is outside the area
                 for k in ("topo", "pieces"):
                     self._c[k].clear()
                 try:
@@ -1091,13 +1091,13 @@ class Session:
                     self.square_ref = sq.calib_loop_ref
                     self.square_stroke = sq.calib_stroke_px
                     conv = self.params.square_convention
-                    quad = np.array(sq.details["cuadros"][conv])
+                    quad = np.array(sq.details["squares"][conv])
                     mm = cal.px_to_mm(quad)
                     side = float(np.mean([np.linalg.norm(mm[(i + 1) % 4] - mm[i]) for i in range(4)]))
-                    cal.details["verificacion_cuadro_mm"] = round(side, 3)
-                    cal.details["verificacion_cuadro_nominal_mm"] = self.params.ref_size_mm
+                    cal.details["square_check_mm"] = round(side, 3)
+                    cal.details["square_check_nominal_mm"] = self.params.ref_size_mm
             self.calib_log = log
-            if cal is not None and cal.level in ("auto", "clic") and cal.calib_loop_ref is not None:
+            if cal is not None and cal.level in ("auto", "click") and cal.calib_loop_ref is not None:
                 self.square_ref = cal.calib_loop_ref
                 self.square_stroke = cal.calib_stroke_px
             self.calib = cal
@@ -1106,9 +1106,9 @@ class Session:
                 self._c[k].clear()
             return cal
 
-    # ------------------------------------------------------------------ calibración manual
+    # ------------------------------------------------------------------ manual calibration
     def calib_click(self, x: float, y: float) -> dict | None:
-        """Nivel 2: el usuario hizo clic sobre el trazo del cuadro. Busca el marco que pasa por ahí."""
+        """Level 2: the user clicked on the square's stroke. Finds the frame that passes there."""
         from .calib import square
 
         with self.lock:
@@ -1125,13 +1125,13 @@ class Session:
 
         if self.l2_candidate is None:
             return None
-        cal = square.calibrate_from_measure(self, self.l2_candidate, "clic")
+        cal = square.calibrate_from_measure(self, self.l2_candidate, "click")
         cal.confidence = float(np.clip(self.l2_candidate["score"], 0.5, 0.95))
         self.set_calibration(cal)
         return cal
 
     def calib_corners(self, pts) -> calcore.Calibration:
-        """Nivel 3: 4 esquinas marcadas (sobre el eje del trazo, ya ajustadas con snap)."""
+        """Level 3: 4 corners marked (on the stroke centre line, already snapped)."""
         from .calib import square
 
         q = np.asarray(pts, float).reshape(4, 2)
@@ -1143,10 +1143,10 @@ class Session:
         elif conv == "exterior":
             q = square.offset_quad(square._order_quad(q), -w / 2)
         roi = square._roi_from_session(self)
-        cal = square.from_quad(q, self.params.ref_size_mm, "esquinas", self.img.gray.shape, roi_px=roi, sigma_corner_px=0.5)
+        cal = square.from_quad(q, self.params.ref_size_mm, "corners", self.img.gray.shape, roi_px=roi, sigma_corner_px=0.5)
         cal.confidence = 0.8
-        cal.details["convencion"] = conv
-        # el lazo cuyo interior contiene el centro del cuadro es el cuadro de calibración
+        cal.details["convention"] = conv
+        # the loop whose inside contains the square's centre is the calibration square
         cal.calib_loop_ref = tuple(q.mean(0))
         cal.calib_stroke_px = tuple((q_axis[0] + q_axis[1]) / 2)
         self.square_ref, self.square_stroke = cal.calib_loop_ref, cal.calib_stroke_px
@@ -1178,7 +1178,7 @@ class Session:
         return cal
 
     def piece_at(self, x: float, y: float) -> PieceResult | None:
-        """Pieza (resolución completa) que contiene el punto de imagen (x, y)."""
+        """Part (full resolution) that contains the image point (x, y)."""
         r = self.compute("full")
         lp = r.topo.loop_at(x, y)
         for pr in r.pieces:
@@ -1187,7 +1187,7 @@ class Session:
         return None
 
     def measure_pencil_bias(self, x: float, y: float, kind: str, dims: list[float]) -> dict:
-        """Calibra el sesgo del lápiz con un objeto de medida conocida calcado en esta imagen."""
+        """Calibrate the pencil bias with an object of known size traced in this image."""
         from . import profile as _prof
 
         pr = self.piece_at(x, y)
@@ -1195,9 +1195,9 @@ class Session:
             raise UserError(msg("bias.error.click_inside"))
         m = _prof.measure_bias(pr.final.contact, kind, dims)
         data = _prof.add_measurement(m)
-        self.bias_profile_mm = float(data["sesgo_mm"])
+        self.bias_profile_mm = float(data["bias_mm"])
         self.set_params(bias_enabled=True)
-        return {"medicion": m, "perfil": data}
+        return {"measurement": m, "profile": data}
 
     def reset_pencil_bias(self) -> dict:
         from . import profile as _prof
@@ -1212,4 +1212,4 @@ class Session:
             return {"mm": None, "px": float(np.linalg.norm(np.subtract(p2, p1)))}
         m = self.calib.px_to_mm(np.array([p1, p2], float))
         d = float(np.linalg.norm(m[1] - m[0]))
-        return {"mm": d, "px": float(np.linalg.norm(np.subtract(p2, p1))), "incertidumbre_mm": self.calib.uncertainty_mm(d)}
+        return {"mm": d, "px": float(np.linalg.norm(np.subtract(p2, p1))), "uncertainty_mm": self.calib.uncertainty_mm(d)}
