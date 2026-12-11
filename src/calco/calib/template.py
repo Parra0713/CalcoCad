@@ -103,8 +103,20 @@ class TemplateLayout:
             pts = np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]) * px_per_mm - 0.5
             cv2.fillPoly(mask, [np.round(pts * (1 << SH)).astype(np.int32)], 255, lineType=cv2.LINE_8, shift=SH)
 
-    def to_pdf(self) -> bytes:
+    def to_pdf(self, lang: str = "en") -> bytes:
         from fpdf import FPDF
+
+        from .. import i18n
+        from .paper import label as paper_label
+
+        def tr(key, **params):
+            # The PDF uses fpdf's core fonts (Latin-1 only): a translation they cannot print falls back to English.
+            text = i18n.t(key, lang, **params)
+            try:
+                text.encode("latin-1")
+            except UnicodeEncodeError:
+                text = i18n.t(key, i18n.DEFAULT, **params)
+            return text
 
         pdf = FPDF(orientation="P", unit="mm", format=(self.W, self.H))
         pdf.set_auto_page_break(False)
@@ -122,16 +134,15 @@ class TemplateLayout:
         pdf.set_font("Helvetica", size=6)
         for k in range(0, int(L) + 1, 10):
             pdf.text(x0 + k - (0.8 if k < 10 else 1.5), yr + 3.2, str(k))
-        pdf.text(x0, yr + 7.0, "Regla de verificacion: de 0 a 100 debe medir 100.0 mm con calibre.")
+        pdf.text(x0, yr + 7.0, tr("pdf.ruler"))
         for cx, cy, side in self.squares:
             pdf.text(cx - 2.5, cy + side / 2 + 3.2, f"{side:.0f} mm")
         # Encabezado entre los marcadores superiores
         pdf.set_font("Helvetica", style="B", size=8)
         ty = MARGIN + MARKER + 2.6
-        pdf.text(self.work_zone[0], ty, f"Calco a CAD - plantilla {self.name}")
+        pdf.text(self.work_zone[0], ty, tr("pdf.title", name=i18n.localize(paper_label(self.key), lang)))
         pdf.set_font("Helvetica", size=6.5)
-        pdf.text(self.work_zone[0], ty + 3,
-                 "Imprimir al 100 % (desactivar 'Ajustar a la pagina'). Calcar dentro del recuadro. No tapar los marcadores.")
+        pdf.text(self.work_zone[0], ty + 3, tr("pdf.instructions"))
         # Esquinas de la zona de trabajo (marcas en gris, fuera de la zona)
         pdf.set_draw_color(170, 170, 170)
         pdf.set_line_width(0.2)
@@ -183,8 +194,8 @@ def layout_for_id(mid: int) -> TemplateLayout | None:
     return None
 
 
-def pdf_bytes(key: str) -> bytes:
-    return layout(key).to_pdf()
+def pdf_bytes(key: str, lang: str = "en") -> bytes:
+    return layout(key).to_pdf(lang)
 
 
 def _selftest_png(key="carta", px_per_mm=6.0) -> bytes:  # pragma: no cover - utilidad de depuración

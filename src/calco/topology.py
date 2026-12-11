@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .i18n import Msg, msg
+
 ROLE_PIECE = "pieza"
 ROLE_HOLE = "agujero"
 ROLE_IGNORED = "ignorado"
@@ -43,11 +45,11 @@ class Loop:
     inscribed_px: float
     role: str = ROLE_PIECE
     auto_role: str = ROLE_PIECE
-    reason: str = ""
+    reason: Msg | str = ""
     user_set: bool = False
     touches_sibling: bool = False
     listed: bool = True
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Msg] = field(default_factory=list)
 
     @property
     def eq_diam_px(self) -> float:
@@ -206,7 +208,7 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
                 small.parent = big.id
                 small.depth = big.depth + 1
                 small.touches_sibling = True
-                small.warnings.append("El trazo de este lazo toca otro trazo: en la zona de contacto el borde es ambiguo.")
+                small.warnings.append(msg("topo.warn.touching"))
 
     # Roles por defecto
     w_ = max(1.0, width_px)
@@ -214,12 +216,12 @@ def build(ink: np.ndarray, width_px: float, min_piece_diam_px: float | None = No
     for lp in loops:
         odd = lp.depth % 2 == 1
         if lp.inscribed_px < max(1.2, 0.6 * w_):
-            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, "franja entre trazos dobles", False
+            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, msg("topo.reason.double_stroke"), False
         elif odd and lp.eq_diam_px < min_piece:
-            lp.auto_role, lp.reason = ROLE_IGNORED, "demasiado pequeño para ser pieza"
+            lp.auto_role, lp.reason = ROLE_IGNORED, msg("topo.reason.too_small")
             lp.listed = lp.eq_diam_px >= 3.0 * w_
         elif not odd and lp.eq_diam_px < 2.5 * w_:
-            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, "lazo diminuto (texto o mancha)", False
+            lp.auto_role, lp.reason, lp.listed = ROLE_IGNORED, msg("topo.reason.tiny_loop"), False
         else:
             lp.auto_role = ROLE_PIECE if odd else ROLE_HOLE
         lp.role = lp.auto_role
@@ -243,7 +245,7 @@ def _detect_grid(loops: list[Loop]) -> None:
             rect = (x1 - x0 + 1) * (y1 - y0 + 1)
             if l.area_px / max(rect, 1) > 0.75:
                 l.auto_role = l.role = ROLE_IGNORED
-                l.reason = "celda de cuadrícula"
+                l.reason = msg("topo.reason.grid_cell")
                 l.listed = False
 
 
@@ -280,7 +282,7 @@ def apply_overrides(topo: Topology, overrides: list[tuple[float, float, str]]) -
         lp.listed = True
 
 
-def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, reason: str) -> list[Loop]:
+def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, reason: Msg) -> list[Loop]:
     """Marca como no-pieza los lazos cuyo punto interior cae dentro de alguno de los polígonos."""
     hit = []
     for lp in topo.loops:
@@ -294,7 +296,7 @@ def exclude_by_polygons(topo: Topology, polys_px: list[np.ndarray], role: str, r
     return hit
 
 
-def exclude_outside(topo: Topology, inside_poly_px: np.ndarray, reason: str) -> None:
+def exclude_outside(topo: Topology, inside_poly_px: np.ndarray, reason: Msg) -> None:
     poly = inside_poly_px.astype(np.float32).reshape(-1, 1, 2)
     for lp in topo.loops:
         if cv2.pointPolygonTest(poly, lp.ref, False) < 0:

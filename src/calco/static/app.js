@@ -636,12 +636,12 @@ const LEVEL_NOTE = {
   clic: 'ui.cal.note.click', esquinas: 'ui.cal.note.corners', dos_puntos: 'ui.cal.note.two_points',
 };
 const LEVEL_NAME = {
-  marcadores: 'ui.cal.level.markers', escaneo: 'ui.cal.level.scan', hoja: 'ui.cal.level.sheet', auto: 'ui.cal.level.auto',
-  clic: 'ui.cal.level.click', esquinas: 'ui.cal.level.corners', dos_puntos: 'ui.cal.level.two_points', ninguna: 'ui.cal.level.none',
+  marcadores: 'calib.level.markers', escaneo: 'calib.level.scan', hoja: 'calib.level.sheet', auto: 'calib.level.auto',
+  clic: 'calib.level.click', esquinas: 'calib.level.corners', dos_puntos: 'calib.level.two_points', ninguna: 'calib.level.none',
 };
 const ROLE_LABEL = { pieza: 'ui.role.piece', agujero: 'ui.role.hole', ignorado: 'ui.role.ignored', calibracion: 'ui.role.calibration' };
 const PIECE_KIND = { pieza: 'ui.piece.name.part', trazo: 'ui.piece.name.stroke' };
-const SNAP_TYPE = { recta: 'ui.snap.type.line', arco: 'ui.snap.type.arc', 'círculo': 'ui.snap.type.circle' };
+const SNAP_TYPE = { line: 'ui.snap.type.line', arc: 'ui.snap.type.arc', circle: 'ui.snap.type.circle' };
 function pieceName(name) {
   const m = /^([a-z]+)_(\d+)$/.exec(name || '');
   return m && PIECE_KIND[m[1]] ? t(PIECE_KIND[m[1]], { n: m[2] }) : name;

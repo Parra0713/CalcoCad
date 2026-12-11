@@ -8,6 +8,7 @@ Cada intento queda registrado (nivel, resultado, motivo) para mostrarlo al usuar
 
 from __future__ import annotations
 
+from ..i18n import msg
 from . import markers, paper
 from .core import Calibration, from_dpi
 
@@ -23,19 +24,20 @@ def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]
         cal = markers.calibrate(gray, dets) if dets else None
     except Exception as e:  # pragma: no cover - robustez ante imágenes raras
         cal, dets = None, []
-        log.append({"nivel": "marcadores", "ok": False, "motivo": f"error: {e}"})
+        log.append({"nivel": "marcadores", "ok": False, "motivo": msg("calib.log.error", error=str(e))})
     if cal is not None and cal.confidence >= MIN_CONF:
-        log.append({"nivel": "marcadores", "ok": True, "motivo": f"{cal.details['marcadores']} marcadores, residuo {cal.details['residuo_rms_mm']} mm"})
+        log.append({"nivel": "marcadores", "ok": True,
+                    "motivo": msg("calib.log.markers_ok", n=cal.details["marcadores"], rms=cal.details["residuo_rms_mm"])})
         return cal, log
     log.append({"nivel": "marcadores", "ok": False,
-                "motivo": "no hay plantilla en la imagen" if not dets else f"solo {len(dets)} marcadores utilizables"})
+                "motivo": msg("calib.log.no_template") if not dets else msg("calib.log.few_markers", n=len(dets))})
 
     # Nivel 0b: escaneo con DPI
     if img.dpi:
         cal = from_dpi(img.dpi, gray.shape, confirmed=False)
-        log.append({"nivel": "escaneo", "ok": True, "motivo": f"{img.dpi:.0f} dpi en los metadatos (pendiente de confirmar)"})
+        log.append({"nivel": "escaneo", "ok": True, "motivo": msg("calib.log.dpi_found", dpi=f"{img.dpi:.0f}")})
         return cal, log
-    log.append({"nivel": "escaneo", "ok": False, "motivo": "sin DPI de escáner en los metadatos"})
+    log.append({"nivel": "escaneo", "ok": False, "motivo": msg("calib.log.no_dpi")})
 
     # Nivel 1 se intenta ANTES que la hoja si hay un cuadro dibujado con buena confianza: el cuadro es
     # una referencia física dibujada a propósito; la hoja supone un tamaño de papel.
@@ -46,7 +48,7 @@ def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]
         try:
             sq_cal = square.auto_calibrate(session)
         except Exception as e:  # pragma: no cover
-            log.append({"nivel": "auto", "ok": False, "motivo": f"error: {e}"})
+            log.append({"nivel": "auto", "ok": False, "motivo": msg("calib.log.error", error=str(e))})
             sq_cal = None
 
     # Nivel 0c: hoja de tamaño conocido
@@ -57,23 +59,22 @@ def run(img, session=None, params=None) -> tuple[Calibration | None, list[dict]]
         if sq_cal is not None:
             pc.calib_loop_ref = sq_cal.calib_loop_ref
             pc.calib_stroke_px = sq_cal.calib_stroke_px
-        log.append({"nivel": "hoja", "ok": True, "motivo": f"hoja {pc.details['hoja']} detectada"})
+        log.append({"nivel": "hoja", "ok": True, "motivo": msg("calib.log.sheet_found", sheet=pc.details["hoja"])})
         return pc, log
-    log.append({"nivel": "hoja", "ok": False, "motivo": "no se ve la hoja completa sobre un fondo más oscuro" if pc is None
-                else "se prefiere el cuadro dibujado (elige un tamaño de hoja para usarla)"})
+    log.append({"nivel": "hoja", "ok": False,
+                "motivo": msg("calib.log.no_sheet") if pc is None else msg("calib.log.square_preferred")})
 
     if sq_cal is not None and sq_cal.confidence >= MIN_CONF:
-        log.append({"nivel": "auto", "ok": True, "motivo": f"cuadro detectado (confianza {sq_cal.confidence:.2f})"})
+        log.append({"nivel": "auto", "ok": True, "motivo": msg("calib.log.square_found", conf=f"{sq_cal.confidence:.2f}")})
         return sq_cal, log
     cands = getattr(session, "square_candidates", []) if session is not None else []
     if len(cands) >= 2:
         sides = sorted((c["lado_px"] for c in cands[:2]), reverse=True)
         diff = 100.0 * (sides[0] / sides[1] - 1.0)
         log.append({"nivel": "auto", "ok": False,
-                    "motivo": f"hay {len(cands)} cuadros posibles (sus lados difieren {diff:.1f} %): elige el de referencia con "
-                              "«Clic en cuadro»"})
+                    "motivo": msg("calib.log.many_squares", n=len(cands), diff=f"{diff:.1f}", click=msg("ui.cal.click_square"))})
     else:
-        log.append({"nivel": "auto", "ok": False, "motivo": "no se encontró un cuadro de calibración con certeza"})
+        log.append({"nivel": "auto", "ok": False, "motivo": msg("calib.log.no_square")})
     if pc is not None:
         return pc, log
     return None, log

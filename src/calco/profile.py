@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .i18n import UserError, msg
+
 
 def config_dir() -> Path:
     env = os.environ.get("CALCO_CONFIG_DIR")
@@ -55,7 +57,7 @@ def measure_bias(contact, kind: str, dims: list[float]) -> dict:
     from .curves import fit_circle
 
     if contact is None:
-        raise ValueError("No hay contorno de contacto para medir.")
+        raise UserError(msg("bias.error.no_contact"))
     poly = contact if isinstance(contact, Polygon) else Polygon(contact)
     ext = np.asarray(poly.exterior.coords)[:-1]
     if kind == "circulo":

@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 
 LOCALES = Path(__file__).parent / "locales"
@@ -113,3 +115,59 @@ def t(key: str, lang: str = DEFAULT, **params) -> str:
 
 def params_of(text: str) -> set[str]:
     return set(PARAM.findall(text))
+
+
+# ------------------------------------------------------------------------------------ deferred messages
+@dataclass(frozen=True, eq=True)
+class Msg:
+    """A message kept as key + parameters and translated only when it is serialized.
+
+    The pipeline stores these (reasons, warnings, calibration log); ``server.state()``, the report and the
+    template PDF translate them for the language of the request, so switching language recomputes nothing.
+    Parameters are plain values (numbers already formatted as text) or other ``Msg``.
+    """
+
+    key: str
+    params: tuple = ()
+
+    def render(self, lang: str = DEFAULT) -> str:
+        return t(self.key, lang, **{k: localize(v, lang) for k, v in self.params})
+
+    def __str__(self) -> str:
+        return self.render(DEFAULT)
+
+
+def msg(key: str, **params) -> Msg:
+    return Msg(key, tuple(sorted(params.items())))
+
+
+def localize(obj, lang: str = DEFAULT):
+    """Translate every ``Msg`` inside dicts, lists and tuples; everything else is returned unchanged."""
+    if isinstance(obj, Msg):
+        return obj.render(lang)
+    if isinstance(obj, dict):
+        return {k: localize(v, lang) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [localize(v, lang) for v in obj]
+    return obj
+
+
+class UserError(ValueError):
+    """An error meant for the user: carries a ``Msg`` the server translates."""
+
+    def __init__(self, message: Msg):
+        super().__init__(str(message))
+        self.message = message
+
+
+# ------------------------------------------------------------------------------------ request language
+_current: ContextVar[str] = ContextVar("calco_lang", default=DEFAULT)
+
+
+def current() -> str:
+    """Language of the request being served (set by the server's middleware)."""
+    return _current.get()
+
+
+def set_current(lang: str):
+    return _current.set(lang)

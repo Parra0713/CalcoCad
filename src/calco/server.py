@@ -26,16 +26,45 @@ from .pipeline import Session, to_full
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 4
 
-app = FastAPI(title="Calco a CAD", version=__version__)
+app = FastAPI(title="CalcoCad", version=__version__)
 _sessions: "OrderedDict[str, Session]" = OrderedDict()
 _lock = threading.Lock()
+
+
+class _LanguageMiddleware:
+    """Sets the language of each request (``?lang=``, then ``Accept-Language``) for ``i18n.current()``."""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        token = i18n.set_current(lang_of(request))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            i18n._current.reset(token)
+
+
+app.add_middleware(_LanguageMiddleware)
+
+
+def tr(key: str, **params) -> str:
+    """Translate for the language of the current request."""
+    return i18n.t(key, i18n.current(), **params)
+
+
+def user_error(e: Exception) -> str:
+    return e.message.render(i18n.current()) if isinstance(e, i18n.UserError) else str(e)
 
 
 def get(sid: str) -> Session:
     with _lock:
         s = _sessions.get(sid)
         if s is None:
-            raise HTTPException(404, "La sesión ya no existe: vuelve a abrir la imagen.")
+            raise HTTPException(404, tr("server.error.session_gone"))
         _sessions.move_to_end(sid)
         return s
 
@@ -60,7 +89,12 @@ def _bridges(S: Session, r, res: str) -> list[dict]:
     return out
 
 
-def state(S: Session, res: str = "preview") -> dict:
+def state(S: Session, res: str = "preview", lang: str | None = None) -> dict:
+    """Everything the interface draws. Messages are stored as keys and translated here, for ``lang``."""
+    return i18n.localize(_state(S, res), lang or i18n.current())
+
+
+def _state(S: Session, res: str) -> dict:
     r = S.compute(res)
     cal = S.calib
     sw = S.width()
@@ -154,7 +188,7 @@ async def abrir(archivo: UploadFile = File(...)):
     try:
         img = imaging.load_image(data, archivo.filename or "imagen")
     except Exception as e:
-        raise HTTPException(400, f"No se pudo leer la imagen ({e}). Formatos: JPG, PNG, TIFF, HEIC, WEBP, BMP.") from e
+        raise HTTPException(400, tr("server.error.unreadable", error=e)) from e
     sid = uuid.uuid4().hex[:12]
     S = Session(img, sid)
     with _lock:
@@ -229,7 +263,7 @@ def rol(sid: str, body: dict):
         S.set_role(x, y, role)
     out = state(S)
     if msg is not None:
-        out["mensaje_rol"] = msg
+        out["mensaje_rol"] = i18n.localize(msg, i18n.current())
     return out
 
 
@@ -273,7 +307,7 @@ def cal_clic(sid: str, body: dict):
     S = get(sid)
     res = S.calib_click(float(body["x"]), float(body["y"]))
     if res is None:
-        return {"ok": False, "mensaje": "No se encontró un marco cuadrado en ese trazo. Marca las 4 esquinas a mano."}
+        return {"ok": False, "mensaje": tr("server.error.no_square_frame")}
     conv = S.params.square_convention
     return {"ok": True, "cuadro": np.asarray(res[conv]).tolist(), "eje": np.asarray(res["eje"]).tolist(),
             "puntaje": round(res["score"], 3), "grosor_px": round(res["grosor_px"], 2)}
@@ -283,7 +317,7 @@ def cal_clic(sid: str, body: dict):
 def cal_clic_ok(sid: str):
     S = get(sid)
     if S.calib_confirm_click() is None:
-        raise HTTPException(400, "No hay un cuadro propuesto para confirmar.")
+        raise HTTPException(400, tr("server.error.no_proposed_square"))
     return state(S)
 
 
@@ -292,7 +326,7 @@ def cal_esquinas(sid: str, body: dict):
     S = get(sid)
     pts = body["puntos"]
     if len(pts) != 4:
-        raise HTTPException(400, "Marca exactamente 4 esquinas.")
+        raise HTTPException(400, tr("server.error.four_corners"))
     S.calib_corners(pts)
     return state(S)
 
@@ -303,7 +337,7 @@ def cal_dos(sid: str, body: dict):
     try:
         S.calib_two_points(body["p1"], body["p2"], float(body["mm"]))
     except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+        raise HTTPException(400, user_error(e)) from e
     return state(S)
 
 
@@ -319,7 +353,7 @@ def cal_hoja(sid: str, body: dict):
     S = get(sid)
     custom = (float(body.get("ancho", 0)), float(body.get("alto", 0))) if body.get("tamano") == "personalizado" else None
     if S.calib_paper(body.get("tamano", "carta"), custom) is None:
-        raise HTTPException(400, "No se ven los 4 bordes de la hoja sobre un fondo más oscuro.")
+        raise HTTPException(400, tr("server.error.no_sheet"))
     return state(S)
 
 
@@ -346,7 +380,7 @@ def sesgo(sid: str, body: dict):
     try:
         res = S.measure_pencil_bias(float(body["x"]), float(body["y"]), body["tipo"], [float(v) for v in body["medidas"]])
     except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+        raise HTTPException(400, user_error(e)) from e
     out = state(S)
     out["medicion_sesgo"] = res["medicion"]
     return out
@@ -364,14 +398,16 @@ def _selection(S: Session, piezas: str | None):
     names = None if not piezas or piezas == "todas" else piezas.split(",")
     finals = [pr.final for pr in r.pieces if (names is None or pr.final.name in names) and pr.final.paths]
     if not finals:
-        raise HTTPException(400, "No hay piezas para exportar. Revisa la calibración y la lista de piezas.")
+        raise HTTPException(400, tr("server.error.nothing_to_export"))
     finals, _, _ = straighten.straighten(finals, S.params.straighten)
     return r, finals, names
 
 
 def _meta(S):
-    return {"calibracion": S.calib.label if S.calib else "", "holgura_mm": S.params.holgura_mm, "modo": geometry.MODE_LABELS[S.params.mode],
-            "orientacion": straighten.MODE_LABELS.get(S.params.straighten, S.params.straighten)}
+    """Metadata written into the exported files: always in English, so files are the same in every language."""
+    return i18n.localize({"calibracion": S.calib.label if S.calib else "", "holgura_mm": S.params.holgura_mm,
+                          "modo": geometry.mode_label(S.params.mode), "orientacion": straighten.mode_label(S.params.straighten)},
+                         i18n.DEFAULT)
 
 
 def _stem(S):
@@ -382,7 +418,7 @@ def _stem(S):
 def exp_svg(sid: str, piezas: str | None = None):
     S = get(sid)
     if S.calib is None:
-        raise HTTPException(400, "Calibra la escala antes de exportar.")
+        raise HTTPException(400, tr("server.error.calibrate_first"))
     _, finals, _ = _selection(S, piezas)
     svg = export.to_svg(finals, _meta(S))
     return Response(svg, media_type="image/svg+xml",
@@ -393,7 +429,7 @@ def exp_svg(sid: str, piezas: str | None = None):
 def exp_dxf(sid: str, piezas: str | None = None, estilo: str = "polilinea"):
     S = get(sid)
     if S.calib is None:
-        raise HTTPException(400, "Calibra la escala antes de exportar.")
+        raise HTTPException(400, tr("server.error.calibrate_first"))
     _, finals, _ = _selection(S, piezas)
     data = export.to_dxf(finals, estilo, _meta(S))
     return Response(data, media_type="application/dxf",
@@ -404,9 +440,9 @@ def exp_dxf(sid: str, piezas: str | None = None, estilo: str = "polilinea"):
 def exp_informe(sid: str, piezas: str | None = None, estilo: str = "polilinea"):
     S = get(sid)
     if S.calib is None:
-        raise HTTPException(400, "Calibra la escala antes de exportar.")
+        raise HTTPException(400, tr("server.error.calibrate_first"))
     r, _, names = _selection(S, piezas)
-    data = report.bundle(S, r, names, estilo)
+    data = report.bundle(S, r, names, estilo, i18n.current())
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{_stem(S)}_verificacion.zip"'})
 
@@ -414,8 +450,8 @@ def exp_informe(sid: str, piezas: str | None = None, estilo: str = "polilinea"):
 @app.get("/api/plantilla.pdf")
 def plantilla(tamano: str = "carta"):
     if tamano not in T.PAPERS:
-        raise HTTPException(400, "Tamaño de plantilla desconocido.")
-    return Response(T.pdf_bytes(tamano), media_type="application/pdf",
+        raise HTTPException(400, tr("server.error.unknown_template"))
+    return Response(T.pdf_bytes(tamano, i18n.current()), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="plantilla_calco_{tamano}.pdf"'})
 
 
@@ -428,7 +464,7 @@ def perfil():
 async def _err(request, exc):  # pragma: no cover - mensaje legible en la interfaz
     if isinstance(exc, HTTPException):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-    return JSONResponse({"detail": f"Error interno: {exc}"}, status_code=500)
+    return JSONResponse({"detail": i18n.t("server.error.internal", lang_of(request), error=exc)}, status_code=500)
 
 
 @app.get("/")
@@ -444,14 +480,14 @@ def main():  # pragma: no cover
 
     import uvicorn
 
-    ap = argparse.ArgumentParser(description="Calco a CAD: servidor local")
+    ap = argparse.ArgumentParser(description="CalcoCad: local server")
     ap.add_argument("--puerto", type=int, default=int(os.environ.get("CALCO_PUERTO", 8765)))
     ap.add_argument("--sin-navegador", action="store_true")
     a = ap.parse_args()
     url = f"http://127.0.0.1:{a.puerto}/"
     if not a.sin_navegador:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    print(f"Calco a CAD {__version__} en {url}  (Ctrl+C para cerrar)")
+    print(f"CalcoCad {__version__} at {url}  (Ctrl+C to quit)")
     uvicorn.run(app, host="127.0.0.1", port=a.puerto, log_level="warning")
 
 

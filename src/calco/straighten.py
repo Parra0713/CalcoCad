@@ -35,17 +35,23 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.polygon import orient
 
 from . import curves
+from .i18n import Msg, msg
 
 MODES = ("auto", "horizontal", "no")
-MODE_LABELS = {"auto": "Enderezar (giro mínimo)", "horizontal": "Enderezar con el lado largo horizontal", "no": "Sin girar"}
+# translation keys
+MODE_LABELS = {"auto": "straighten.mode.auto", "horizontal": "straighten.mode.horizontal", "no": "straighten.mode.no"}
 METHOD_LABELS = {
-    "rectas": "lados rectos",
-    "circulo": "círculo (no necesita giro)",
-    "eje_principal": "eje principal de la forma",
-    "rectangulo_minimo": "rectángulo mínimo",
-    "ninguno": "sin dirección dominante",
-    "desactivado": "enderezado desactivado",
+    "rectas": "straighten.method.edges",
+    "circulo": "straighten.method.circle",
+    "eje_principal": "straighten.method.principal_axis",
+    "rectangulo_minimo": "straighten.method.min_rect",
+    "ninguno": "straighten.method.none",
+    "desactivado": "straighten.method.off",
 }
+
+
+def mode_label(mode: str):
+    return msg(MODE_LABELS[mode]) if mode in MODE_LABELS else mode
 
 
 @dataclass
@@ -57,12 +63,12 @@ class Orientation:
     edges: list[dict] = field(default_factory=list)  # tramos rectos usados (ángulo y largo), para el informe
 
     @property
-    def text(self) -> str:
-        m = METHOD_LABELS.get(self.method, self.method)
+    def text(self) -> Msg:
+        m = msg(METHOD_LABELS[self.method]) if self.method in METHOD_LABELS else self.method
         if abs(self.angle_deg) < 0.005:
-            return f"sin giro ({m})"
-        sentido = "horario" if self.angle_deg > 0 else "antihorario"
-        return f"girada {abs(self.angle_deg):.2f}° en sentido {sentido} ({m})"
+            return msg("straighten.text.none", method=m)
+        direction = msg("straighten.dir.cw") if self.angle_deg > 0 else msg("straighten.dir.ccw")
+        return msg("straighten.text.rotated", deg=f"{abs(self.angle_deg):.2f}", dir=direction, method=m)
 
     def as_dict(self) -> dict:
         return {"giro_deg": round(self.angle_deg, 3), "metodo": self.method, "texto": self.text,

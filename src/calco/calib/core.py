@@ -6,16 +6,18 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-# Código → (etiqueta para la interfaz, orden de precisión típico)
+from ..i18n import Msg, UserError, msg
+
+# Code → (translation key of the label shown in the interface, typical accuracy rank)
 LEVELS = {
-    "marcadores": ("Marcadores (plantilla)", 0),
-    "escaneo": ("Escaneo (DPI)", 0),
-    "hoja": ("Hoja de tamaño conocido", 0),
-    "auto": ("Cuadro automático", 1),
-    "clic": ("Cuadro por clic", 2),
-    "esquinas": ("4 esquinas", 3),
-    "dos_puntos": ("2 puntos", 4),
-    "ninguna": ("Sin calibrar", 9),
+    "marcadores": ("calib.level.markers", 0),
+    "escaneo": ("calib.level.scan", 0),
+    "hoja": ("calib.level.sheet", 0),
+    "auto": ("calib.level.auto", 1),
+    "clic": ("calib.level.click", 2),
+    "esquinas": ("calib.level.corners", 3),
+    "dos_puntos": ("calib.level.two_points", 4),
+    "ninguna": ("calib.level.none", 9),
 }
 
 
@@ -63,7 +65,7 @@ class Calibration:
     sigma_abs: float = 0.0  # incertidumbre posicional absoluta en mm (1σ)
     dist: Distortion | None = None
     pending: bool = False  # requiere confirmación del usuario (p. ej., DPI propuesto)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Msg] = field(default_factory=list)
     details: dict = field(default_factory=dict)
     work_zone_px: np.ndarray | None = None  # polígono de la zona de trabajo (plantilla)
     exclude_px: list[np.ndarray] = field(default_factory=list)  # polígonos a excluir (marcadores, cuadro)
@@ -71,8 +73,8 @@ class Calibration:
     calib_stroke_px: tuple[float, float] | None = None  # punto sobre el trazo del cuadro de calibración
 
     @property
-    def label(self) -> str:
-        return LEVELS.get(self.level, (self.level, 9))[0]
+    def label(self) -> Msg | str:
+        return msg(LEVELS[self.level][0]) if self.level in LEVELS else self.level
 
     def px_to_mm(self, pts) -> np.ndarray:
         p = np.asarray(pts, float).reshape(-1, 2)
@@ -114,7 +116,7 @@ class Calibration:
             "pendiente_confirmar": self.pending,
             "avisos": list(self.warnings),
             "distorsion": self.dist.to_dict() if self.dist else None,
-            "detalles": {k: v for k, v in self.details.items() if isinstance(v, (int, float, str, bool, list, tuple, dict))},
+            "detalles": {k: v for k, v in self.details.items() if isinstance(v, (int, float, str, bool, list, tuple, dict, Msg))},
         }
 
 
@@ -126,7 +128,7 @@ def from_dpi(dpi: float, shape: tuple[int, int], confirmed: bool = False) -> Cal
                       sigma_rel=0.0015, sigma_abs=0.5 * s, pending=not confirmed)
     cal.details.update({"dpi": dpi, "centro_px": (shape[1] / 2, shape[0] / 2)})
     if not confirmed:
-        cal.warnings.append(f"Se propone {dpi:.0f} dpi tomado de los metadatos del escaneo. Confírmalo si el escáner no redimensionó la imagen.")
+        cal.warnings.append(msg("calib.warn.dpi_proposed", dpi=f"{dpi:.0f}"))
     return cal
 
 
@@ -135,14 +137,14 @@ def from_two_points(p1, p2, dist_mm: float, shape, point_sigma_px: float = 0.35)
     p2 = np.asarray(p2, float)
     dpx = float(np.linalg.norm(p2 - p1))
     if dpx < 1e-6 or dist_mm <= 0:
-        raise ValueError("Los dos puntos deben ser distintos y la distancia positiva.")
+        raise UserError(msg("calib.error.two_points"))
     s = dist_mm / dpx
     H = np.array([[s, 0, 0], [0, s, 0], [0, 0, 1]], float)
     cal = Calibration(level="dos_puntos", H=H, confidence=0.6,
                       sigma_rel=np.sqrt(2) * point_sigma_px / dpx, sigma_abs=point_sigma_px * s)
     cal.details.update({"p1": p1.tolist(), "p2": p2.tolist(), "distancia_mm": dist_mm, "distancia_px": dpx,
                         "centro_px": (shape[1] / 2, shape[0] / 2)})
-    cal.warnings.append("Escala por 2 puntos: no corrige perspectiva. Úsala solo con escaneos o fotos muy de frente.")
+    cal.warnings.append(msg("calib.warn.two_points"))
     if dpx < 300:
-        cal.warnings.append("Los puntos están muy cerca entre sí: la escala es poco precisa. Mide una distancia mayor.")
+        cal.warnings.append(msg("calib.warn.points_close"))
     return cal

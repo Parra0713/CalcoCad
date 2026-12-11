@@ -112,5 +112,5 @@ def test_piece_touching_marker_band_is_kept_and_warned():
     assert cal.level == "marcadores"
     r = S.compute("full")
     assert len(r.pieces) == 2
-    warned = [p for p in r.pieces if any("zona de trabajo" in w for w in p.final.warnings)]
+    warned = [p for p in r.pieces if any(w.key == "piece.warn.outside_zone" for w in p.final.warnings)]
     assert len(warned) == 1

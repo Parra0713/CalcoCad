@@ -40,7 +40,7 @@ def test_overlapping_squares_are_found_and_user_picks_one(hard_photo):
     cal = S.auto_calibrate()
     assert cal is None, "dos cuadros plausibles: no debe elegir solo"
     assert len(S.square_candidates) == 2
-    assert "cuadros posibles" in S.calib_log[-1]["motivo"]
+    assert S.calib_log[-1]["motivo"].key == "calib.log.many_squares"
     # clic sobre el trazo del cuadro de 20 mm (lado superior)
     (cx, cy), side, _ = sc.square
     p = apply_h(info["H_mm_to_px"], np.array([[cx - 6.0, cy - side / 2]]))[0]

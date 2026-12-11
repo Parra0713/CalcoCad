@@ -21,14 +21,20 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.validation import make_valid
 
 from . import curves
+from .i18n import Msg, msg
 
 MODES = ("replica", "pared_interior", "pared_exterior", "literal")
+# translation keys of the mode names (the same ones the interface shows)
 MODE_LABELS = {
-    "replica": "Réplica",
-    "pared_interior": "Pared interior",
-    "pared_exterior": "Pared exterior",
-    "literal": "Trazo literal",
+    "replica": "ui.mode.replica",
+    "pared_interior": "ui.mode.inner_wall",
+    "pared_exterior": "ui.mode.outer_wall",
+    "literal": "ui.mode.literal",
 }
+
+
+def mode_label(mode: str):
+    return msg(MODE_LABELS[mode]) if mode in MODE_LABELS else mode
 
 
 @dataclass
@@ -70,7 +76,7 @@ class FinalPiece:
     contact: Polygon | None  # contorno de contacto antes de sesgo/holgura (mm)
     inserted: list[Polygon] = field(default_factory=list)
     snap_report: list[dict] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Msg] = field(default_factory=list)
     fill: bool = True  # False en modo trazo literal (se exporta como línea)
 
     @property
@@ -222,18 +228,18 @@ def _union(polys: list[Polygon]):
 def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: list[np.ndarray],
                 p: GeomParams, inserted: list[InsertedHole], to_mm, name: str = "",
                 gap_masks: list[np.ndarray] | None = None) -> FinalPiece:
-    warnings: list[str] = []
+    warnings: list[Msg] = []
     gm = gap_masks or [None] * (1 + len(holes_mm))
     name = name or f"pieza_{piece_id}"
     if not _ring_ok(outer_mm):
-        return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=["Contorno degenerado (demasiado pequeño)."])
+        return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=[msg("piece.warn.degenerate_small")])
     R, _ = process_ring(outer_mm, p, gm[0])
     hole_rings = [process_ring(h, p, m)[0] for h, m in zip(holes_mm, gm[1:]) if _ring_ok(h)]
     if not _ring_ok(R):
-        return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=["Contorno degenerado (demasiado pequeño)."])
+        return FinalPiece(piece_id, loop_id, name, [], [], None, warnings=[msg("piece.warn.degenerate_small")])
     contact_list = _clean(Polygon(R, [h for h in hole_rings if _ring_ok(h)]))
     if not contact_list:
-        return FinalPiece(piece_id, loop_id, name or f"pieza_{piece_id}", [], [], None, warnings=["Contorno degenerado."])
+        return FinalPiece(piece_id, loop_id, name or f"pieza_{piece_id}", [], [], None, warnings=[msg("piece.warn.degenerate")])
     contact = max(contact_list, key=lambda g: g.area)
 
     ins_polys = []
@@ -241,7 +247,7 @@ def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: lis
         hp = inserted_polygon(h, to_mm)
         if contact.buffer(1e-6).contains(hp.centroid):
             if not contact.contains(hp):
-                warnings.append("Un agujero insertado se sale del contorno de la pieza.")
+                warnings.append(msg("piece.warn.hole_outside"))
             ins_polys.append(hp)
     base = contact
     if ins_polys:
@@ -252,7 +258,7 @@ def build_piece(piece_id: int, loop_id: int, outer_mm: np.ndarray, holes_mm: lis
     else:
         polys = apply_mode(base, p)
     if not polys:
-        warnings.append("La holgura o la pared eliminaron por completo esta pieza.")
+        warnings.append(msg("piece.warn.removed"))
     report: list[dict] = []
     paths = []
     if p.preview:

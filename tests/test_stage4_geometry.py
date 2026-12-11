@@ -143,7 +143,7 @@ def test_geometric_snap(sess):
     _reset(S)
     r = S.compute("full")
     rep = [e for p in r.pieces for e in p.final.snap_report]
-    assert any(e["tipo"] == "recta" and e["candidato"] for e in rep)
+    assert any(e["tipo"] == "line" and e["candidato"] for e in rep)
     assert not any(e["aplicado"] for e in rep), "apagado por defecto"
     S.set_params(snap_enabled=True, snap_tol_mm=0.05)
     r = S.compute("full")

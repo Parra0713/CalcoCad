@@ -39,7 +39,7 @@ def test_level1_tilted_photo_uses_perspective_and_warns(photo_square_tilt):
     cal = S.auto_calibrate()
     assert cal.level == "auto"
     assert cal.details["modelo"] == "proyectivo"
-    assert any("inclinada" in w for w in cal.warnings)
+    assert any(w.key == "calib.warn.tilted" for w in cal.warnings)
     r = S.compute("full")
     assert _scale_err(r, sc) < 0.01
 

@@ -12,7 +12,8 @@ import zipfile
 import cv2
 import numpy as np
 
-from . import __version__, export, geometry, straighten
+from . import __version__, export, geometry, i18n, straighten
+from .i18n import msg
 
 
 def overlay_png(session, result, max_side: int = 3000) -> bytes:
@@ -72,7 +73,7 @@ def data(session, result, orients: dict | None = None) -> dict:
             "avisos": fp.warnings,
         })
     return {
-        "programa": f"Calco a CAD {__version__}",
+        "programa": msg("report.program", version=__version__),
         "fecha": time.strftime("%Y-%m-%d %H:%M:%S"),
         "imagen": {"nombre": session.img.name, "ancho_px": session.img.gray.shape[1], "alto_px": session.img.gray.shape[0],
                    "formato": session.img.fmt, "dpi_metadatos": session.img.dpi, "camara": session.img.camera},
@@ -84,49 +85,54 @@ def data(session, result, orients: dict | None = None) -> dict:
         "parametros": {k: (list(v) if isinstance(v, tuple) else v) for k, v in vars(p).items()},
         "sesgo_lapiz_mm": session.bias_profile_mm if p.bias_enabled else 0.0,
         "holgura_mm": p.holgura_mm if p.mode != "literal" else 0.0,
-        "modo": geometry.MODE_LABELS.get(p.mode, p.mode),
-        "convencion_holgura": "Holgura positiva = más juego en el ensamble. Réplica: achica el exterior y agranda los agujeros. "
-                              "Pared exterior: agranda la cavidad. Pared interior: achica el exterior. Se aplica después del sesgo del lápiz.",
-        "orientacion_al_exportar": straighten.MODE_LABELS.get(p.straighten, p.straighten),
+        "modo": geometry.mode_label(p.mode),
+        "convencion_holgura": msg("report.clearance_convention"),
+        "orientacion_al_exportar": straighten.mode_label(p.straighten),
         "uniones": [{"p1": list(map(float, b.p1)), "p2": list(map(float, b.p2)), "tipo": b.kind} for b in result.gaps.bridges],
         "piezas": pieces,
         "avisos": result.warnings,
-        "nota_precision": ("Estas cifras describen el software. El calco a mano agrega típicamente 0.2–0.5 mm (inclinación y "
-                           "desgaste de la punta, papel que se mueve) y en piezas con chaflán el lápiz sigue la silueta más ancha."),
+        "nota_precision": msg("report.precision_note"),
     }
 
 
-def to_text(d: dict) -> str:
+def to_text(d: dict, lang: str = i18n.DEFAULT) -> str:
+    """Plain-text report in ``lang`` (``d`` may still hold untranslated messages)."""
+    d = i18n.localize(d, lang)
+
+    def tr(key, **params):
+        return i18n.t(key, lang, **params)
+
     cal = d.get("calibracion") or {}
     lines = [
         d["programa"], d["fecha"], "",
-        f"Imagen: {d['imagen']['nombre']} ({d['imagen']['ancho_px']}×{d['imagen']['alto_px']} px)",
-        f"Calibración: {cal.get('etiqueta', '—')}  ({cal.get('mm_por_px', 0):.5f} mm/px)",
-        f"Incertidumbre (k=2) en 100 mm: ±{cal.get('incertidumbre_100mm', 0):.3f} mm",
-        f"Confianza: {cal.get('confianza', 0):.2f}",
-        f"Grosor del trazo: {d['grosor_trazo']['mediana_mm']} mm (dispersión {d['grosor_trazo']['dispersion_mm']} mm)",
-        f"Orientación al exportar: {d['orientacion_al_exportar']}",
-        f"Modo: {d['modo']}   Holgura: {d['holgura_mm']:+.2f} mm   Sesgo del lápiz: {d['sesgo_lapiz_mm']:+.3f} mm",
-        "", "Piezas:",
+        tr("report.image", name=d["imagen"]["nombre"], w=d["imagen"]["ancho_px"], h=d["imagen"]["alto_px"]),
+        tr("report.calibration", label=cal.get("etiqueta", "—"), mpp=f"{cal.get('mm_por_px', 0):.5f}"),
+        tr("report.uncertainty", unc=f"{cal.get('incertidumbre_100mm', 0):.3f}"),
+        tr("report.confidence", conf=f"{cal.get('confianza', 0):.2f}"),
+        tr("report.stroke", mm=d["grosor_trazo"]["mediana_mm"], spread=d["grosor_trazo"]["dispersion_mm"]),
+        tr("report.orientation", mode=d["orientacion_al_exportar"]),
+        tr("report.mode_line", mode=d["modo"], clr=f"{d['holgura_mm']:+.2f}", bias=f"{d['sesgo_lapiz_mm']:+.3f}"),
+        "", tr("report.pieces"),
     ]
     for p in d["piezas"]:
         cj = p["caja_mm"] or [0, 0]
         ce = p.get("caja_exportada_mm") or cj
-        lines.append(f"  {p['nombre']}: {ce[0]:.2f} × {ce[1]:.2f} mm (exportada), área {p['area_mm2']:.1f} mm², "
-                     f"{p['agujeros']} agujero(s), {p['tramos_reconstruidos']} tramo(s) reconstruido(s)")
+        lines.append("  " + tr("report.piece_line", name=p["nombre"], w=f"{ce[0]:.2f}", h=f"{ce[1]:.2f}",
+                                area=f"{p['area_mm2']:.1f}", holes=p["agujeros"], rebuilt=p["tramos_reconstruidos"]))
         if p.get("enderezado"):
-            lines.append(f"    orientación: {p['enderezado']['texto']}")
+            lines.append("    " + tr("report.piece_orientation", text=p["enderezado"]["texto"]))
         for a in p["avisos"]:
-            lines.append(f"    aviso: {a}")
+            lines.append("    " + tr("report.piece_warning", text=a))
     if d.get("avisos"):
-        lines += ["", "Avisos:"] + [f"  - {a}" for a in d["avisos"]]
+        lines += ["", tr("report.warnings")] + [f"  - {a}" for a in d["avisos"]]
     if cal.get("avisos"):
-        lines += ["", "Avisos de calibración:"] + [f"  - {a}" for a in cal["avisos"]]
+        lines += ["", tr("report.calib_warnings")] + [f"  - {a}" for a in cal["avisos"]]
     lines += ["", d["nota_precision"]]
     return "\n".join(lines)
 
 
-def bundle(session, result, pieces: list | None = None, dxf_style: str = "polilinea") -> bytes:
+def bundle(session, result, pieces: list | None = None, dxf_style: str = "polilinea", lang: str = i18n.DEFAULT) -> bytes:
+    """ZIP with the SVG, the DXF, the check image and the report (text and JSON) in ``lang``."""
     finals = [pr.final for pr in result.pieces if (pieces is None or pr.final.name in pieces) and pr.final.paths]
     finals, orients, relaid = straighten.straighten(finals, session.params.straighten)
     by_name = {}
@@ -135,14 +141,16 @@ def bundle(session, result, pieces: list | None = None, dxf_style: str = "polili
         by_name[fp.name] = (o, [round(b[2] - b[0], 3), round(b[3] - b[1], 3)] if b else None)
     d = data(session, result, by_name)
     if relaid:
-        d["avisos"] = list(d["avisos"]) + ["Al enderezar, algunas piezas se tocaban: se reacomodaron en fila (5 mm entre piezas)."]
-    meta = {"calibracion": (session.calib.label if session.calib else ""), "holgura_mm": d["holgura_mm"],
-            "sesgo_mm": d["sesgo_lapiz_mm"], "modo": d["modo"], "orientacion": d["orientacion_al_exportar"]}
+        d["avisos"] = list(d["avisos"]) + [msg("report.relaid")]
+    # the exported files carry English metadata in every language (see server._meta)
+    meta = i18n.localize({"calibracion": (session.calib.label if session.calib else ""), "holgura_mm": d["holgura_mm"],
+                          "sesgo_mm": d["sesgo_lapiz_mm"], "modo": d["modo"], "orientacion": d["orientacion_al_exportar"]},
+                         i18n.DEFAULT)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("piezas.svg", export.to_svg(finals, meta))
         z.writestr("piezas.dxf", export.to_dxf(finals, dxf_style, meta))
         z.writestr("verificacion.png", overlay_png(session, result))
-        z.writestr("informe.json", json.dumps(d, ensure_ascii=False, indent=2, default=float))
-        z.writestr("informe.txt", to_text(d))
+        z.writestr("informe.json", json.dumps(i18n.localize(d, lang), ensure_ascii=False, indent=2, default=float))
+        z.writestr("informe.txt", to_text(d, lang))
     return buf.getvalue()

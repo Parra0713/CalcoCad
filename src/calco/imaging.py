@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image, ImageOps
 
+from .i18n import Msg, msg
+
 try:  # HEIC/HEIF (iPhone). Si falta la librería, el resto de formatos sigue funcionando.
     from pillow_heif import register_heif_opener
 
@@ -31,7 +33,7 @@ class LoadedImage:
     camera: str | None  # marca/modelo si los metadatos dicen que es una foto de cámara
     fmt: str
     name: str = ""
-    notes: list[str] = field(default_factory=list)
+    notes: list[Msg] = field(default_factory=list)
 
     @property
     def shape(self):
@@ -57,7 +59,7 @@ def load_image(data: bytes | str, name: str = "") -> LoadedImage:
         img = Image.open(data)
         name = name or str(data)
     fmt = (img.format or "").upper()
-    notes: list[str] = []
+    notes: list[Msg] = []
 
     dpi_raw = img.info.get("dpi")
     camera = _exif_camera(img)
@@ -88,7 +90,7 @@ def load_image(data: bytes | str, name: str = "") -> LoadedImage:
             if plausible:
                 dpi = (dx + dy) / 2.0
             elif camera is None and round(dx) in _FAKE_DPI:
-                notes.append(f"La imagen declara {dx:.0f} dpi, valor típico por defecto: se ignora como escala.")
+                notes.append(msg("image.note.default_dpi", dpi=f"{dx:.0f}"))
         except Exception:
             dpi = None
 

@@ -7,10 +7,16 @@ import cv2
 import numpy as np
 from scipy.ndimage import map_coordinates
 
+from ..i18n import msg
 from .core import Calibration
 
 SIZES = {"carta": (215.9, 279.4), "a4": (210.0, 297.0), "a3": (297.0, 420.0)}
-LABELS = {"carta": "Carta", "a4": "A4", "a3": "A3", "personalizado": "Personalizado"}
+LABELS = {"carta": "calib.paper.letter", "a4": "calib.paper.a4", "a3": "calib.paper.a3", "personalizado": "calib.paper.custom"}
+
+
+def label(size_key: str):
+    """Translatable label of a sheet size (the key itself if it is not a known size)."""
+    return msg(LABELS[size_key]) if size_key in LABELS else size_key
 
 
 def _order(q: np.ndarray) -> np.ndarray:
@@ -163,10 +169,9 @@ def calibrate(gray: np.ndarray, size_key: str = "auto", custom: tuple | None = N
         for t in np.linspace(0, 1, 20, endpoint=False):
             dense.append(a + (b - a) * t)
     cal.work_zone_px = cal.mm_to_px(np.array(dense))
-    cal.details.update({"hoja": LABELS.get(size_key, size_key), "hoja_clave": size_key, "esquinas_px": rq.tolist(),
+    cal.details.update({"hoja": label(size_key), "hoja_clave": size_key, "esquinas_px": rq.tolist(),
                         "proporcion_aparente": round(float(aspect), 3), "centro_px": tuple(rq.mean(0))})
-    cal.warnings.append(f"Escala por tamaño de hoja ({LABELS.get(size_key, size_key)}): el papel tiene tolerancia de corte de ~1-2 mm. "
-                        "No corrige la distorsión de lente. Confirma el tamaño.")
+    cal.warnings.append(msg("calib.warn.sheet_scale", sheet=label(size_key)))
     if guessed:
-        cal.warnings.append("El tamaño de hoja se supuso; elígelo en el panel si no es " + LABELS[guessed] + ".")
+        cal.warnings.append(msg("calib.warn.sheet_guessed", sheet=label(guessed)))
     return cal

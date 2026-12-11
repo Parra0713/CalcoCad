@@ -22,6 +22,7 @@ from scipy.spatial import cKDTree
 from . import curves, segment, topology
 from .calib import core as calcore
 from .geometry import FinalPiece, GeomParams, InsertedHole, build_piece, literal_piece
+from .i18n import Msg, UserError, msg
 from .imaging import LoadedImage
 from .normalize import normalize
 from .segment import Bridge
@@ -556,15 +557,15 @@ class Session:
         if cal is None:
             return
         if cal.work_zone_px is not None:
-            topology.exclude_outside(t, to_res(cal.work_zone_px, s), "fuera de la zona de trabajo de la plantilla")
+            topology.exclude_outside(t, to_res(cal.work_zone_px, s), msg("topo.reason.outside_zone"))
         if cal.exclude_px:
-            topology.exclude_by_polygons(t, [to_res(p, s) for p in cal.exclude_px], topology.ROLE_MARKER, "marcador / elemento impreso")
+            topology.exclude_by_polygons(t, [to_res(p, s) for p in cal.exclude_px], topology.ROLE_MARKER, msg("topo.reason.marker"))
         main = None
         if cal.calib_loop_ref is not None:
             main = t.loop_at(*to_res([cal.calib_loop_ref], s)[0])
             if main is not None:
                 main.role = main.auto_role = topology.ROLE_CALIB
-                main.reason = "cuadro de calibración"
+                main.reason = msg("topo.reason.calib_square")
                 main.listed = True
         if cal.calib_stroke_px is not None:
             # Todos los lazos que encierra el mismo trazo del cuadro (si el cuadro se cruza con otro o con
@@ -579,7 +580,7 @@ class Session:
                     if (lp.ring == lab and lp.depth % 2 == 1 and lp is not main and x0 >= bx - m and y0 >= by - m
                             and x1 <= bx + bw + m and y1 <= by + bh + m):
                         lp.role = lp.auto_role = topology.ROLE_CALIB
-                        lp.reason = "parte del cuadro de referencia"
+                        lp.reason = msg("topo.reason.calib_part")
                         lp.listed = False
 
     # ------------------------------------------------------------------ geometría
@@ -617,7 +618,7 @@ class Session:
         tm["topologia"] = time.perf_counter() - t1
         if self.calib is None:
             res_obj = Result(res=res, topo=topo, gaps=gp, pieces=[], timings=tm,
-                             warnings=["Sin calibración: elige un nivel de calibración para obtener milímetros."])
+                             warnings=[msg("result.warn.uncalibrated")])
             res_obj.open_groups = self._open_groups(gp, topo, res)
             self.last_result = res_obj
             return res_obj
@@ -672,13 +673,12 @@ class Session:
                                  name=f"pieza_{i}", gap_masks=gmasks)
             except Exception as e:  # una pieza problemática no debe tumbar las demás
                 fp = FinalPiece(i, pm.loop.id, f"pieza_{i}", [], [], None,
-                                warnings=[f"No se pudo construir el contorno de esta pieza ({type(e).__name__}: {e})."])
+                                warnings=[msg("piece.warn.build_failed", error=f"{type(e).__name__}: {e}")])
             fp.warnings.extend(pm.loop.warnings)
             if zone_path is not None:
                 outside = ~zone_path.contains_points(outer_px[:: max(1, len(outer_px) // 400)])
                 if outside.any():
-                    fp.warnings.append("El trazo de esta pieza toca la franja de marcadores o sale de la zona de trabajo: "
-                                       "revisa ese tramo (los marcadores no cuentan como trazo).")
+                    fp.warnings.append(msg("piece.warn.outside_zone"))
             rebuilt = []
             for rpx, gm in zip([outer_px] + holes_px, gmasks):
                 if gm is not None and gm.any():
@@ -907,13 +907,13 @@ class Session:
             p = to_res([(x, y)], f)[0]
             lp = t.loop_at(*p)
             if lp is not None and int(t.nonink_labels[int(round(p[1])), int(round(p[0]))]) in t.by_label:
-                return {"ok": True, "uniones": 0, "motivo": "el punto ya está dentro de un contorno cerrado"}
+                return {"ok": True, "uniones": 0, "motivo": msg("close.inside")}
             ink = t.ink if t.ink is not None else self.gaps("preview").ink
             H, W = ink.shape
             w = max(1.0, self.width().median_px * f)
             px, py = int(round(p[0])), int(round(p[1]))
             if not (0 <= px < W and 0 <= py < H):
-                return {"ok": False, "uniones": 0, "motivo": "el punto está fuera de la imagen"}
+                return {"ok": False, "uniones": 0, "motivo": msg("close.outside_image")}
             starts = [(px, py)]
             if ink[py, px]:
                 starts = []
@@ -926,21 +926,21 @@ class Session:
                             starts.append((xx, yy))
                             break
             best = None
-            last = "no hay trazos alrededor del punto"
+            last = msg("close.no_strokes")
             for sx, sy in starts:
                 lp2 = t.loop_at(sx, sy)
                 if lp2 is not None and int(t.nonink_labels[sy, sx]) in t.by_label:
                     plan = ([], float(lp2.area_px), (sx, sy), (0, 0))
                 else:
                     plan = self._plan_close(ink, sx, sy, w)
-                if isinstance(plan, str):
+                if isinstance(plan, Msg):
                     last = plan
                     continue
                 if best is None or plan[1] < best[1]:
                     best = plan
             if best is None:
                 if not starts:
-                    last = "haz clic dentro del calco de la pieza"
+                    last = msg("close.click_inside")
                 return {"ok": False, "uniones": 0, "motivo": last}
             chosen, _area, (sx, sy), (X0, Y0) = best
             for b in chosen:
@@ -949,8 +949,8 @@ class Session:
                 self.manual_bridges.append(Bridge((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), "manual"))
             fx, fy = to_full([(sx, sy)], f)[0]
             self.overrides.append((float(fx), float(fy), topology.ROLE_PIECE))
-            msg = f"contorno cerrado con {len(chosen)} unión(es)" if chosen else "marcada como pieza"
-            return {"ok": True, "uniones": len(chosen), "motivo": msg}
+            reason = msg("close.closed", n=len(chosen)) if chosen else msg("close.marked")
+            return {"ok": True, "uniones": len(chosen), "motivo": reason}
 
     @staticmethod
     def _plan_close(ink: np.ndarray, px: int, py: int, w: float):
@@ -972,11 +972,11 @@ class Session:
                     dist[c] = min(dist.get(c, np.inf), r)
                     break
         if not hits:
-            return "no hay trazos alrededor del punto"
+            return msg("close.no_strokes")
         cnt = np.bincount(hits, minlength=n)
         near = [c for c in range(1, n) if cnt[c] >= 2 and np.hypot(st[c, 2], st[c, 3]) >= 4 * w]
         if not near:
-            return "los trazos alrededor del punto son demasiado pequeños"
+            return msg("close.too_small")
         return Session._plan_close_with(ink, lab, st, near, px, py, w)
 
     @staticmethod
@@ -989,7 +989,7 @@ class Session:
         m = int(4 * w + 6)
         X0, Y0, X1, Y1 = max(0, x0 - m), max(0, y0 - m), min(W, x1 + m), min(H, y1 + m)
         if not (X0 <= px < X1 and Y0 <= py < Y1):
-            return "el punto no está rodeado por un trazo"
+            return msg("close.not_enclosed")
         sub = np.isin(lab[Y0:Y1, X0:X1], comps)
         # extremos sueltos de esos trazos (sin pelitos ni horquillas)
         g = segment.close_gaps(sub, w, 1.0)
@@ -997,7 +997,7 @@ class Session:
         Ec = [e[2] for e in g.open_ends]
         dirs = list(g.open_dirs)
         if len(E) < 2:
-            return "no se encontraron extremos de trazo que unir"
+            return msg("close.no_ends")
         # Unir un fragmento consigo mismo (cerrar una "C") solo si es el único fragmento con extremos
         # sueltos. Si hay varios, esa cuerda recortaría la pieza: hay que unir fragmentos entre sí.
         single = len(set(Ec)) == 1
@@ -1037,7 +1037,7 @@ class Session:
             border = np.concatenate([rl[0], rl[-1], rl[:, 0], rl[:, -1]])
             if r not in border:
                 return chosen, float(rst[r, cv2.CC_STAT_AREA]), (px, py), (X0, Y0)
-        return "no se pudo cerrar el contorno: usa la herramienta Unir en los huecos marcados en rojo"
+        return msg("close.failed", join=msg("ui.tool.join"))
 
     def remove_bridges(self) -> None:
         with self.lock:
@@ -1192,7 +1192,7 @@ class Session:
 
         pr = self.piece_at(x, y)
         if pr is None or pr.final.contact is None:
-            raise ValueError("Haz clic dentro del contorno del objeto de referencia.")
+            raise UserError(msg("bias.error.click_inside"))
         m = _prof.measure_bias(pr.final.contact, kind, dims)
         data = _prof.add_measurement(m)
         self.bias_profile_mm = float(data["sesgo_mm"])

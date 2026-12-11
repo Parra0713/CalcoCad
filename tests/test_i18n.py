@@ -12,8 +12,8 @@ from fastapi.testclient import TestClient
 from calco import i18n
 from calco.server import app
 
-STATIC = Path(i18n.__file__).parent / "static"
-KEY = re.compile(r"^(?:app|ui)\.[a-z0-9_]+(?:\.[a-z0-9_]+)+$|^app\.name$")
+PKG = Path(i18n.__file__).parent
+STATIC = PKG / "static"
 
 
 def load(code: str) -> dict:
@@ -28,6 +28,13 @@ def plural_base(key: str) -> str | None:
 def known(key: str, cat: dict) -> bool:
     """A key exists as written or as a plural family (``key.one`` / ``key.other``)."""
     return key in cat or f"{key}.other" in cat
+
+
+def key_literals(text: str, quote: str) -> set[str]:
+    """String literals that look like translation keys: dotted, starting with an area of en.json."""
+    areas = {k.split(".")[0] for k in load("en") if k != "_meta"}
+    found = re.findall(quote + r"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)" + quote, text)
+    return {k for k in found if k.split(".")[0] in areas}
 
 
 @pytest.fixture(scope="module")
@@ -107,7 +114,7 @@ def test_index_html_text_is_marked():
 
 def test_app_js_keys_exist():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    used = {m for m in re.findall(r"'([a-z][a-z0-9_.]*)'", js) if KEY.match(m)}
+    used = key_literals(js, "'")
     assert len(used) > 100
     en = load("en")
     missing = sorted(k for k in used if not known(k, en))
@@ -203,3 +210,77 @@ def test_language_added_as_a_file_appears(client):
     finally:
         path.unlink(missing_ok=True)
     assert "xx" not in i18n.available()
+
+
+def test_backend_keys_exist():
+    """Every key the backend uses (msg(), t(), tr() and the label tables) exists in en.json."""
+    used = set()
+    for path in PKG.rglob("*.py"):
+        used |= key_literals(path.read_text(encoding="utf-8"), '"')
+    assert len(used) > 80
+    en = load("en")
+    missing = sorted(k for k in used if not known(k, en))
+    assert not missing, f"the backend uses keys missing in en.json: {missing}"
+
+
+def test_msg_renders_nested_and_plural():
+    m = i18n.msg("calib.log.many_squares", n=2, diff="12.5", click=i18n.msg("ui.cal.click_square"))
+    assert m.render("en").endswith("“Click on square”")
+    assert m.render("es").endswith("«Clic en cuadro»")
+    assert i18n.msg("close.closed", n=1).render("es") == "contorno cerrado con 1 unión"
+    assert i18n.msg("close.closed", n=3).render("en") == "outline closed with 3 joins"
+    assert str(i18n.msg("calib.level.scan")) == "Scan (DPI)"
+    assert i18n.localize({"a": [m, 1, None], "b": "x"}, "es")["a"][1:] == [1, None]
+
+
+def _strip_texts(a, b, path="$"):
+    """Same structure and same non-text values; returns the paths where the texts differ."""
+    assert type(a) is type(b), path
+    if isinstance(a, dict):
+        assert a.keys() == b.keys(), path
+        return [d for k in a for d in _strip_texts(a[k], b[k], f"{path}.{k}")]
+    if isinstance(a, list):
+        assert len(a) == len(b), path
+        return [d for i, (x, y) in enumerate(zip(a, b)) for d in _strip_texts(x, y, f"{path}[{i}]")]
+    if isinstance(a, str):
+        return [path] if a != b else []
+    assert a == b, path
+    return []
+
+
+def test_api_same_data_in_every_language(client, tmp_path_factory, monkeypatch):
+    """The language changes the texts and nothing else; an unknown language falls back to English."""
+    import io
+
+    from PIL import Image
+
+    from calco import synth
+
+    monkeypatch.setenv("CALCO_CONFIG_DIR", str(tmp_path_factory.mktemp("cfg")))
+    rgb, _ = synth.scan(synth.Scene(square=None), dpi=300)
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, format="PNG", dpi=(300, 300))
+    sid = client.post("/api/abrir", files={"archivo": ("c.png", buf.getvalue(), "image/png")}).json()["sid"]
+
+    def get(lang=None, **kw):
+        params = {"res": "full"} | ({"lang": lang} if lang else {})
+        st = client.get(f"/api/{sid}/estado", params=params, **kw).json()
+        st.pop("tiempos_ms")
+        return st
+
+    en, es = get(), get(headers={"Accept-Language": "es-CO,es;q=0.9"})
+    assert get("zz") == en and get(headers={"Accept-Language": "fr"}) == en
+    assert get("es") == es
+    changed = _strip_texts(en, es)
+    assert "$.calibracion.etiqueta" in changed and "$.calibracion.avisos[0]" in changed
+    assert en["calibracion"]["etiqueta"] == "Scan (DPI)" and es["calibracion"]["etiqueta"] == "Escaneo (DPI)"
+    assert es["intentos"][0]["motivo"] == "no hay plantilla en la imagen"
+    # errors follow the request language too
+    assert client.get("/api/nada/estado", params={"lang": "es"}).json()["detail"].startswith("La sesión ya no existe")
+    assert client.get("/api/nada/estado").json()["detail"].startswith("The session no longer exists")
+
+
+def test_template_pdf_language(client):
+    en = client.get("/api/plantilla.pdf?tamano=a4").content
+    es = client.get("/api/plantilla.pdf?tamano=a4&lang=es").content
+    assert en[:5] == es[:5] == b"%PDF-" and en != es

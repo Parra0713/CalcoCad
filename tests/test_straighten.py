@@ -162,7 +162,12 @@ def test_server_export_straightened(tilted):
     z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/{S.id}/informe.zip").content))
     d = json.loads(z.read("informe.json"))
     assert all(p["enderezado"] is not None for p in d["piezas"])
-    assert "orientación" in z.read("informe.txt").decode()
+    assert "orientation:" in z.read("informe.txt").decode()
+    # the same report in Spanish when the request asks for it
+    z_es = zipfile.ZipFile(io.BytesIO(c.get(f"/api/{S.id}/informe.zip", headers={"Accept-Language": "es"}).content))
+    assert "orientación:" in z_es.read("informe.txt").decode()
+    d_es = json.loads(z_es.read("informe.json"))
+    assert [p["caja_mm"] for p in d_es["piezas"]] == [p["caja_mm"] for p in d["piezas"]]
 
 
 def test_squircle_without_straight_sides_uses_min_box():

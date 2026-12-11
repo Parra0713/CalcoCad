@@ -19,6 +19,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import least_squares
 
+from ..i18n import msg
 from . import template as T
 from .core import Calibration, Distortion, apply_h
 
@@ -253,10 +254,10 @@ def calibrate(gray: np.ndarray, detections: list | None = None) -> Calibration |
         "centro_px": tuple(cal.mm_to_px(np.array([[(wz_mm[0, 0] + wz_mm[2, 0]) / 2, (wz_mm[0, 1] + wz_mm[2, 1]) / 2]]))[0]),
     })
     if n_m < 6:
-        cal.warnings.append(f"Solo se detectaron {n_m} de {len(tl.markers)} marcadores: la corrección de perspectiva es menos robusta.")
+        cal.warnings.append(msg("calib.warn.few_markers", n=n_m, total=len(tl.markers)))
     if model["rms_mm"] > 0.15:
-        cal.warnings.append(f"Residuo alto en los marcadores ({model['rms_mm']:.2f} mm): ¿hoja curvada o impresión escalada?")
-    cal.warnings.append("Verifica con calibre que la regla impresa de la plantilla mide 100.0 mm (impresión al 100 %).")
+        cal.warnings.append(msg("calib.warn.marker_residual", rms=f"{model['rms_mm']:.2f}"))
+    cal.warnings.append(msg("calib.warn.check_ruler"))
     cal.details["marcadores_px"] = [(mid, c.tolist()) for mid, c in dets]
     return cal
 

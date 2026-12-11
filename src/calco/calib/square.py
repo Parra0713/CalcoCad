@@ -19,6 +19,7 @@ import numpy as np
 from skimage.morphology import skeletonize
 
 from .. import curves, segment
+from ..i18n import msg
 from ..normalize import normalize
 from . import quadfind as QF
 from .core import Calibration, apply_h
@@ -374,10 +375,7 @@ def from_quad(quad_px: np.ndarray, side_mm: float, level: str, shape, roi_px: np
     dist_far = float(np.max(np.linalg.norm(roi - center, axis=1)))
     cal.details["distancia_max_en_lados"] = round(dist_far / side_px, 2)
     if persp_effect > 0.005 and dist_far > 3 * side_px:
-        cal.warnings.append(
-            f"La foto está inclinada (efecto de perspectiva ≈ {100 * persp_effect:.1f} % en la zona de las piezas) y las piezas "
-            f"están lejos del cuadro ({dist_far / side_px:.0f} veces su lado): el error puede crecer. Para más precisión usa la "
-            "plantilla con marcadores o fotografía de frente.")
+        cal.warnings.append(msg("calib.warn.tilted", pct=f"{100 * persp_effect:.1f}", n=f"{dist_far / side_px:.0f}"))
     return cal
 
 
@@ -514,7 +512,7 @@ def calibrate_from_measure(session, res: dict, level: str) -> Calibration:
     mpp = cal.mm_per_px()
     side_mm = session.params.ref_size_mm
     if res["grosor_px"] * mpp > 0.08 * side_mm:
-        cal.warnings.append("El trazo del cuadro es grueso respecto a su lado: la convención de medida (eje / interior / exterior) pesa mucho.")
+        cal.warnings.append(msg("calib.warn.thick_square"))
     return cal
 
 

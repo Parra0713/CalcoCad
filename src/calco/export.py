@@ -112,7 +112,7 @@ def to_svg(pieces: list[FinalPiece], meta: dict | None = None) -> str:
     desc = "; ".join(f"{k}={v}" for k, v in meta.items())
     out = io.StringIO()
     out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
-    out.write(f"<!-- Calco→CAD {__version__}. Unidades de usuario = mm. Origen arriba a la izquierda, Y hacia abajo. -->\n")
+    out.write(f"<!-- CalcoCad {__version__}. User units = mm. Origin top left, Y pointing down. -->\n")
     out.write(f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_f(W)}mm" height="{_f(H)}mm" '
               f'viewBox="0 0 {_f(W)} {_f(H)}">\n')
     out.write(f"  <desc>{_xml(desc)}</desc>\n")

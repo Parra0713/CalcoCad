@@ -662,9 +662,9 @@ def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: floa
             ccw = signed_area(P) > 0
             a = c + np.array([r, 0.0])
             b = c - np.array([r, 0.0])
-            report.append({"tipo": "círculo", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
+            report.append({"tipo": "circle", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
             return [("A", a, b, c, r, ccw), ("A", b, a, c, r, ccw)], report
-        report.append({"tipo": "círculo", "radio_mm": r, "desviacion_mm": dev, "aplicado": False})
+        report.append({"tipo": "circle", "radio_mm": r, "desviacion_mm": dev, "aplicado": False})
         return None, report
     segs = []
     cs = sorted(corners)
@@ -680,7 +680,7 @@ def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: floa
         dev_line = float(np.max(np.abs((Q - p0) @ nrm))) if len(Q) > 2 else 0.0
         if dev_line <= tol and length >= min_len:
             segs.append(("L", p0, p1))
-            report.append({"tipo": "recta", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": True})
+            report.append({"tipo": "line", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": True})
             any_applied = True
             continue
         if len(Q) >= 6 and length >= min_len:
@@ -696,12 +696,12 @@ def snap_primitives(P: np.ndarray, corners: list[int], tol: float, min_len: floa
                     cross = v0[0] * mid[1] - v0[1] * mid[0]
                     ccw = cross > 0
                     segs.append(("A", p0, p1, c, (r0 + r1) / 2, ccw))
-                    report.append({"tipo": "arco", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
+                    report.append({"tipo": "arc", "radio_mm": r, "desviacion_mm": dev, "aplicado": True})
                     any_applied = True
                     continue
-            report.append({"tipo": "curva libre", "largo_mm": length,
+            report.append({"tipo": "free_curve", "largo_mm": length,
                            "desviacion_mm": min(dev, dev_line) if len(Q) >= 6 else dev_line, "aplicado": False})
         else:
-            report.append({"tipo": "tramo corto", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": False})
+            report.append({"tipo": "short_section", "largo_mm": length, "desviacion_mm": dev_line, "aplicado": False})
         segs.append(None)  # tramo libre: se rellena con Bézier
     return (segs if any_applied else None), report
