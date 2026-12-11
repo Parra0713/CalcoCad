@@ -7,4 +7,4 @@ Coordinate convention across the package:
   The exporters document their own orientation (SVG: Y down; DXF: Y up).
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
