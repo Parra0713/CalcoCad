@@ -5,7 +5,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from calco import imaging, synth  # noqa: E402
+from calco import i18n, imaging, synth  # noqa: E402
+
+# A translation key missing in English is a bug: fail the test instead of showing the bare key.
+i18n.STRICT = True
 
 
 @pytest.fixture(scope="session")

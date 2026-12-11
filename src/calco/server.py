@@ -12,12 +12,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import shapely
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from shapely import affinity
 
-from . import __version__, export, geometry, imaging, pipeline, report, straighten, topology
+from . import __version__, export, geometry, i18n, imaging, pipeline, report, straighten, topology
 from . import profile as prof
 from .calib import square
 from .calib import template as T
@@ -131,7 +131,23 @@ def state(S: Session, res: str = "preview") -> dict:
     }
 
 
+def lang_of(request: Request) -> str:
+    """Language of a request: ``?lang=`` first, then ``Accept-Language``, validated against the catalogs."""
+    return i18n.resolve(request.query_params.get("lang"), request.headers.get("accept-language"))
+
+
 # ------------------------------------------------------------------------------------ rutas
+@app.get("/api/i18n")
+def i18n_languages():
+    return {"default": i18n.DEFAULT, "languages": i18n.languages()}
+
+
+@app.get("/api/i18n/{lang}")
+def i18n_catalog(lang: str):
+    code = i18n.resolve(lang)
+    return {"lang": code, "messages": i18n.catalog(code)}
+
+
 @app.post("/api/abrir")
 async def abrir(archivo: UploadFile = File(...)):
     data = await archivo.read()

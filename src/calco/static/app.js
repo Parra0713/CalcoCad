@@ -1,10 +1,71 @@
 'use strict';
-/* Calco a CAD — interfaz local. Sin dependencias ni paso de compilación.
-   Coordenadas: todo en píxeles de la imagen COMPLETA (centro del píxel en enteros). La vista convierte
-   imagen → pantalla con  pantalla = imagen·s + t. La lupa dibuja la imagen completa (no la previa). */
+/* CalcoCad — local interface. No dependencies and no build step.
+   Coordinates: everything is in pixels of the FULL image (pixel centres on integers). The view maps
+   image → screen with  screen = image·s + t. The magnifier draws the full image (not the preview). */
 
 const $ = (id) => document.getElementById(id);
 const DPR = () => window.devicePixelRatio || 1;
+
+// ------------------------------------------------------------------------------------- i18n
+// Every visible text goes through t(key, params). Catalogs come from /api/i18n/{lang} (already merged
+// over English). Keys are always written as literal strings so the tests can check them statically.
+const I18N = { lang: 'en', msg: {}, loaded: false };
+function t(key, params = {}) {
+  if (!I18N.loaded) return '';
+  let s = I18N.msg[key];
+  if (s == null && params.n != null) {
+    let cat = 'other';
+    try { cat = new Intl.PluralRules(I18N.lang).select(Number(params.n)); } catch (e) { /* unknown locale */ }
+    s = I18N.msg[`${key}.${cat}`] ?? I18N.msg[`${key}.other`];
+  }
+  if (s == null) { console.error('missing translation key:', key); return key; }
+  return s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+}
+function storedLang() { try { return localStorage.getItem('calco.lang'); } catch (e) { return null; } }
+function storeLang(code) { try { localStorage.setItem('calco.lang', code); } catch (e) { /* storage disabled */ } }
+function pickLang(codes) {
+  const wanted = [storedLang(), ...(navigator.languages || []), navigator.language].filter(Boolean);
+  for (const w of wanted) {
+    const tag = String(w).toLowerCase();
+    if (codes.includes(tag)) return tag;
+    if (codes.includes(tag.split('-')[0])) return tag.split('-')[0];
+  }
+  return 'en';
+}
+function applyStatic() {
+  document.documentElement.lang = I18N.lang;
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
+  for (const attr of ['title', 'placeholder', 'aria-label']) {
+    document.querySelectorAll(`[data-i18n-${attr}]`).forEach((el) => el.setAttribute(attr, t(el.getAttribute(`data-i18n-${attr}`))));
+  }
+  document.querySelectorAll('a.tpl').forEach((a) => { a.href = `/api/plantilla.pdf?tamano=${a.dataset.size}&lang=${I18N.lang}`; });
+}
+async function setLang(code) {
+  const r = await api(`/api/i18n/${encodeURIComponent(code)}`);
+  I18N.lang = r.lang; I18N.msg = r.messages; I18N.loaded = true;
+  storeLang(r.lang);
+  $('langSel').value = r.lang;
+  applyStatic();
+  $('statusTool').textContent = toolInfo(S.tool);
+  if (S.promptSpec) showPrompt(...S.promptSpec);
+  if (S.st) {
+    renderPanel(); draw();
+    // texts built by the server (reasons, warnings) come back in the new language; nothing is recomputed
+    try { setState(await api(`/api/${S.sid}/estado?res=${S.st.res}`), { keepMask: true }); } catch (e) { /* session expired */ }
+  }
+}
+async function initI18n() {
+  try {
+    const r = await api('/api/i18n');
+    const sel = $('langSel');
+    sel.innerHTML = '';
+    for (const l of r.languages) {
+      const o = document.createElement('option'); o.value = l.code; o.textContent = l.native_name; sel.appendChild(o);
+    }
+    await setLang(pickLang(r.languages.map((l) => l.code)));
+  } catch (e) { console.error(e); }
+}
 
 const C = {
   ink: '#0f7c80', inkFill: 'rgba(15,124,128,0.16)', amber: '#e8a010', cal: '#3b74e6', join: '#d23db8', bad: '#e0493d',
@@ -17,30 +78,26 @@ const S = {
   mouse: null, mouseScreen: null, snap: null, snapTimer: null, snapSeq: 0,
   temp: [], cand: null, measure: null, dragPt: -1,
   pending: null, inflight: false, fullTimer: null, exportSel: null, highlight: null,
-  pan: null, space: false, anim: null,
+  pan: null, space: false, anim: null, promptSpec: null,
 };
 
 const TOOL_INFO = {
-  navegar: 'Arrastra para mover · rueda para acercar · clic sobre un lazo para clasificarlo',
-  medir: 'Medir: clic en dos puntos',
-  unir: 'Unir: clic en los dos extremos del trazo abierto',
-  clic_cuadro: 'Haz clic sobre un punto del trazo del cuadro (no en su centro)',
-  esquinas: 'Marca las 4 esquinas del cuadro · arrastra para corregir · Ctrl+Z deshace',
-  dos_puntos: 'Clic en dos puntos cuya distancia real conoces',
-  agujero: 'Clic en el centro del agujero (se ajusta a la cruz dibujada)',
-  ranura: 'Clic en los dos centros de la ranura',
-  sesgo: 'Clic dentro del calco del objeto de medida conocida',
+  navegar: 'ui.tool_info.navigate', medir: 'ui.tool_info.measure', unir: 'ui.tool_info.join',
+  clic_cuadro: 'ui.tool_info.click_square', esquinas: 'ui.tool_info.corners', dos_puntos: 'ui.tool_info.two_points',
+  agujero: 'ui.tool_info.hole', ranura: 'ui.tool_info.slot', sesgo: 'ui.tool_info.bias',
 };
+const toolInfo = (tool) => (TOOL_INFO[tool] ? t(TOOL_INFO[tool]) : '');
 const SNAP_KIND = { esquinas: 'esquina', clic_cuadro: 'trazo', unir: 'trazo', agujero: 'marca', ranura: 'marca' };
 const AUTO_LUPA = new Set(['esquinas', 'clic_cuadro']);
 
 // ------------------------------------------------------------------------------------- API
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
+  const headers = Object.assign({ 'Accept-Language': I18N.lang }, opts.headers || {});
+  const r = await fetch(path, { ...opts, headers });
   const ct = r.headers.get('content-type') || '';
   if (!r.ok) {
-    let msg = `Error ${r.status}`;
-    if (ct.includes('json')) { try { msg = (await r.json()).detail || msg; } catch (e) { /* nada */ } }
+    let msg = t('ui.error.http', { status: r.status });
+    if (ct.includes('json')) { try { msg = (await r.json()).detail || msg; } catch (e) { /* not JSON */ } }
     throw new Error(msg);
   }
   return ct.includes('json') ? r.json() : r;
@@ -60,11 +117,11 @@ async function run(fn) {
   try { return await fn(); } catch (e) { toast(e.message, true, 6000); } finally { busy(false); }
 }
 
-// ------------------------------------------------------------------------------------- apertura
+// ------------------------------------------------------------------------------------- opening
 async function openFile(file) {
   if (!file) return;
   const fd = new FormData(); fd.append('archivo', file);
-  $('fileName').textContent = file.name + ' · abriendo…';
+  $('fileName').textContent = t('ui.file.opening', { name: file.name });
   await run(async () => {
     const st = await api('/api/abrir', { method: 'POST', body: fd });
     S.sid = st.sid; S.exportSel = null; S.temp = []; S.cand = null; S.measure = null; S.highlight = null;
@@ -82,10 +139,10 @@ async function openFile(file) {
   });
 }
 
-// ------------------------------------------------------------------------------------- estado
+// ------------------------------------------------------------------------------------- state
 function setState(st, opts = {}) {
   S.st = st;
-  $('resBadge').textContent = st.res === 'full' ? 'resolución completa' : 'vista previa';
+  $('resBadge').textContent = st.res === 'full' ? t('ui.res.full') : t('ui.res.preview');
   renderPanel();
   if (!opts.keepMask) loadMask();
   draw();
@@ -102,7 +159,7 @@ function loadMask() {
   }, 120);
 }
 
-// Parámetros: envío coalescido (nunca más de una petición en vuelo) + pasada en alta resolución al soltar.
+// Parameters: coalesced sending (never more than one request in flight) + a full-resolution pass on release.
 function setParam(obj, full = true) {
   if (!S.sid) return;
   S.pending = Object.assign(S.pending || {}, obj);
@@ -133,7 +190,7 @@ async function act(promise) {
   return st;
 }
 
-// ------------------------------------------------------------------------------------- vista
+// ------------------------------------------------------------------------------------- view
 const cPhoto = $('cPhoto'), cMask = $('cMask'), cLupa = $('cLupa');
 function resize() {
   for (const c of [cPhoto, cMask]) {
@@ -161,7 +218,7 @@ function animateTo(v) {
   cancelAnimationFrame(S.anim);
   const step = (t) => {
     const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
-    // interpolación logarítmica de la escala para que el zoom se sienta uniforme
+    // logarithmic interpolation of the scale so the zoom feels even
     const s = Math.exp(Math.log(a.s) + (Math.log(v.s) - Math.log(a.s)) * e);
     const cx = (cPhoto.clientWidth / 2 - a.tx) / a.s + (((cPhoto.clientWidth / 2 - v.tx) / v.s) - (cPhoto.clientWidth / 2 - a.tx) / a.s) * e;
     const cy = (cPhoto.clientHeight / 2 - a.ty) / a.s + (((cPhoto.clientHeight / 2 - v.ty) / v.s) - (cPhoto.clientHeight / 2 - a.ty) / a.s) * e;
@@ -182,7 +239,7 @@ function draw() {
 }
 
 function drawPhoto() {
-  // el cursor no se movió en pantalla pero la vista sí (zoom animado): actualizar el punto bajo el cursor
+  // the cursor did not move on screen but the view did (animated zoom): update the point under the cursor
   if (S.mouseScreen && S.mouse && !S.pan && S.dragPt < 0) S.mouse = toImg(S.mouseScreen[0], S.mouseScreen[1]);
   const ctx = cPhoto.getContext('2d');
   const d = DPR();
@@ -191,7 +248,7 @@ function drawPhoto() {
   if (!S.img) return;
   ctx.setTransform(d * S.view.s, 0, 0, d * S.view.s, d * S.view.tx, d * S.view.ty);
   ctx.imageSmoothingEnabled = S.view.s < 2;
-  // la imagen ocupa [−0.5, W−0.5] en coordenadas de centro de píxel
+  // the image spans [−0.5, W−0.5] in pixel-centre coordinates
   ctx.drawImage(S.img, -0.5, -0.5);
   ctx.setTransform(d, 0, 0, d, 0, 0);
   overlays(ctx, (x, y) => toScr(x, y), 1, false);
@@ -239,7 +296,7 @@ function overlays(ctx, tf, k, onMask) {
   if (!st) return;
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   const cal = st.calibracion;
-  // calibración
+  // calibration
   if (cal) {
     if (cal.zona_px) {
       ctx.beginPath(); pathRing(ctx, cal.zona_px, tf);
@@ -254,18 +311,18 @@ function overlays(ctx, tf, k, onMask) {
       ctx.beginPath(); polyline(ctx, cal.puntos_px, tf); ctx.strokeStyle = C.cal; ctx.lineWidth = 2 * k; ctx.stroke();
     }
   }
-  // cuadros candidatos (cuando la calibración automática dudó entre varios)
+  // candidate squares (when the automatic calibration hesitated between several)
   if (st.candidatos_cuadro && st.candidatos_cuadro.length) {
     st.candidatos_cuadro.forEach((c, i) => {
       ctx.beginPath(); pathRing(ctx, c.eje, tf);
       ctx.setLineDash([7, 5]); ctx.strokeStyle = C.cal; ctx.lineWidth = 2 * k; ctx.stroke(); ctx.setLineDash([]);
       if (!onMask) {
         const top = c.eje.reduce((a, b) => (b[1] < a[1] ? b : a));
-        label(ctx, tf, top[0], top[1], `cuadro ${String.fromCharCode(65 + i)}`, '#9cc0ff', 4, -8);
+        label(ctx, tf, top[0], top[1], t('ui.canvas.square', { letter: String.fromCharCode(65 + i) }), '#9cc0ff', 4, -8);
       }
     });
   }
-  // piezas
+  // parts
   const showContact = $('showContact').checked;
   for (const p of st.piezas) {
     const hl = S.highlight === p.lazo;
@@ -285,25 +342,25 @@ function overlays(ctx, tf, k, onMask) {
     for (const r of p.insertados_px) {
       ctx.beginPath(); pathRing(ctx, r, tf); ctx.setLineDash([5, 3]); ctx.strokeStyle = C.cal; ctx.lineWidth = 2 * k; ctx.stroke(); ctx.setLineDash([]);
     }
-    if (!onMask) label(ctx, tf, p.ref[0], p.ref[1], p.nombre.replace('_', ' '));
+    if (!onMask) label(ctx, tf, p.ref[0], p.ref[1], pieceName(p.nombre));
   }
-  // lazos que no son pieza pero están listados (agujeros sueltos, ignorados por tamaño, cuadro)
+  // listed loops that are not parts (loose holes, ignored by size, the square)
   for (const l of st.lazos) {
     if (l.rol === 'pieza' || onMask) continue;
     if (l.rol === 'agujero' && !l.manual) continue;
-    const txt = { ignorado: 'no es pieza', calibracion: 'cuadro de calibración', agujero: 'agujero' }[l.rol] || l.rol;
+    const txt = ROLE_LABEL[l.rol] ? t(ROLE_LABEL[l.rol]) : l.rol;
     label(ctx, tf, l.ref[0], l.ref[1], txt, l.rol === 'calibracion' ? '#9cc0ff' : C.muted);
   }
-  // uniones
+  // joins
   for (const b of st.puentes) {
     ctx.beginPath(); polyline(ctx, [b.p1, b.p2], tf); ctx.strokeStyle = C.join; ctx.lineWidth = 1.5 * k; ctx.stroke();
   }
-  // trazos abiertos
+  // open strokes
   for (const g of st.abiertos) {
     for (const e of g.extremos) dot(ctx, tf, e[0], e[1], 6 * k, C.bad, false);
     ctx.beginPath(); polyline(ctx, g.par, tf); ctx.setLineDash([2, 4]); ctx.strokeStyle = C.bad; ctx.lineWidth = 1.5 * k; ctx.stroke(); ctx.setLineDash([]);
   }
-  // herramienta en curso
+  // tool in progress
   toolOverlay(ctx, tf, k);
 }
 
@@ -334,7 +391,7 @@ function toolOverlay(ctx, tf, k) {
     ctx.beginPath(); polyline(ctx, [m.p1, m.p2], tf); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5 * k; ctx.stroke();
     ctx.beginPath(); polyline(ctx, [m.p1, m.p2], tf); ctx.strokeStyle = C.cal; ctx.lineWidth = 1.8 * k; ctx.stroke();
     const mx = (m.p1[0] + m.p2[0]) / 2, my = (m.p1[1] + m.p2[1]) / 2;
-    label(ctx, tf, mx, my, m.text, '#ffffff', 10, -10);
+    label(ctx, tf, mx, my, measureText(m.r), '#ffffff', 10, -10);
   }
   if ((t === 'agujero' || t === 'ranura') && S.mouse && S.st && S.st.calibracion) {
     const pxmm = S.st.calibracion.px_por_mm, d = parseFloat($('holeSize').value) || 0;
@@ -350,7 +407,7 @@ function toolOverlay(ctx, tf, k) {
   }
 }
 
-// ------------------------------------------------------------------------------------- lupa
+// ------------------------------------------------------------------------------------- magnifier
 let lupaTf = null;
 function lupaVisible() { return !!S.img && !!S.mouse && (S.lupa || AUTO_LUPA.has(S.tool)); }
 function drawLupa() {
@@ -359,7 +416,7 @@ function drawLupa() {
   if (!vis) return;
   const size = 230, d = DPR();
   if (cLupa.width !== size * d) { cLupa.width = size * d; cLupa.height = size * d; }
-  // ubicación: arriba a la derecha del cursor; se da vuelta cerca de los bordes; nunca tapa el cursor
+  // placement: above right of the cursor; flips near the edges; never covers the cursor
   const [mx, my] = S.mouseScreen, W = cPhoto.clientWidth, H = cPhoto.clientHeight, off = 28;
   let lx = mx + off, ly = my - size - off;
   if (lx + size > W) lx = mx - size - off;
@@ -367,7 +424,7 @@ function drawLupa() {
   if (ly + size > H) ly = Math.max(0, H - size);
   cLupa.style.left = lx + 'px'; cLupa.style.top = ly + 'px';
   const ctx = cLupa.getContext('2d');
-  const z = S.lupaZoom; // px de pantalla por px de imagen
+  const z = S.lupaZoom; // screen px per image px
   const [cx, cy] = S.mouse;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cLupa.width, cLupa.height);
@@ -377,7 +434,7 @@ function drawLupa() {
   ctx.setTransform(d, 0, 0, d, 0, 0);
   lupaTf = (x, y) => [size / 2 + (x - cx) * z, size / 2 + (y - cy) * z];
   overlays(ctx, lupaTf, 1, false);
-  // retícula central
+  // centre crosshair
   ctx.strokeStyle = 'rgba(220,40,40,0.9)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(size / 2 - 14, size / 2); ctx.lineTo(size / 2 - 4, size / 2); ctx.moveTo(size / 2 + 4, size / 2); ctx.lineTo(size / 2 + 14, size / 2);
   ctx.moveTo(size / 2, size / 2 - 14); ctx.lineTo(size / 2, size / 2 - 4); ctx.moveTo(size / 2, size / 2 + 4); ctx.lineTo(size / 2, size / 2 + 14); ctx.stroke();
@@ -396,7 +453,7 @@ function requestSnap() {
     try {
       const r = await post(`/api/${S.sid}/snap`, { x, y, tipo: kind });
       if (seq === S.snapSeq) { S.snap = r; draw(); }
-    } catch (e) { /* sin snap */ }
+    } catch (e) { /* no snap */ }
   }, 70);
 }
 function snapped() {
@@ -407,27 +464,38 @@ function snapped() {
   return S.mouse.slice();
 }
 
-// ------------------------------------------------------------------------------------- herramientas
+// ------------------------------------------------------------------------------------- tools
 function setTool(t) {
   S.tool = t; S.temp = []; S.measure = t === 'medir' ? S.measure : null; S.snap = null;
   if (t !== 'clic_cuadro') S.cand = null;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle(b.classList.contains('tool') ? 'active' : 'on', b.dataset.tool === t));
-  $('statusTool').textContent = TOOL_INFO[t] || '';
+  $('statusTool').textContent = toolInfo(t);
   $('biasForm').hidden = t !== 'sesgo';
   hidePrompt();
-  if (t === 'clic_cuadro') showPrompt('No se detectó el cuadro con certeza. Haz clic sobre un punto del perímetro del cuadro.');
-  if (t === 'esquinas') showPrompt('Marca las 4 esquinas del cuadro (en cualquier orden). Se ajustan solas a la esquina más cercana.');
+  if (t === 'clic_cuadro') showPrompt('ui.prompt.click_square');
+  if (t === 'esquinas') showPrompt('ui.prompt.corners');
   draw();
 }
-function showPrompt(html, buttons = []) {
-  const p = $('prompt'); p.innerHTML = '';
-  const span = document.createElement('span'); span.innerHTML = html; p.appendChild(span);
-  for (const [text, fn, primary] of buttons) {
-    const b = document.createElement('button'); b.className = 'btn small' + (primary ? ' primary' : ''); b.textContent = text; b.onclick = fn; p.appendChild(b);
+// key + params instead of text, so a language change can redraw an open prompt
+function showPrompt(key, params = {}, buttons = []) {
+  S.promptSpec = [key, params, buttons];
+  const p = $('prompt');
+  const prev = p.querySelector('input');
+  const kept = prev ? prev.value : null;
+  p.innerHTML = '';
+  const span = document.createElement('span'); span.innerHTML = t(key, params); p.appendChild(span);
+  const input = span.querySelector('input');
+  if (input && kept != null) input.value = kept;
+  for (const [textKey, fn, primary] of buttons) {
+    const b = document.createElement('button'); b.className = 'btn small' + (primary ? ' primary' : ''); b.textContent = t(textKey); b.onclick = fn; p.appendChild(b);
   }
   p.hidden = false;
 }
-function hidePrompt() { $('prompt').hidden = true; }
+function hidePrompt() { const p = $('prompt'); p.hidden = true; p.innerHTML = ''; S.promptSpec = null; }
+function measureText(r) {
+  return r.mm == null ? t('ui.measure.uncalibrated', { px: r.px.toFixed(1) })
+    : t('ui.measure.mm', { mm: r.mm.toFixed(2), unc: r.incertidumbre_mm.toFixed(2) });
+}
 
 async function onClick(pt, ev) {
   const t = S.tool;
@@ -439,19 +507,19 @@ async function onClick(pt, ev) {
       const a = S.temp[0];
       S.temp = [];
       const r = await run(() => post(`/api/${S.sid}/medir`, { p1: a, p2: p }));
-      if (r) S.measure = { p1: a, p2: p, text: r.mm == null ? `${r.px.toFixed(1)} px (sin calibrar)` : `${r.mm.toFixed(2)} mm  ±${r.incertidumbre_mm.toFixed(2)}` };
+      if (r) S.measure = { p1: a, p2: p, r };
     } else { S.temp = [p]; S.measure = null; }
   } else if (t === 'unir') {
     if (S.temp.length === 1) { const a = S.temp[0]; S.temp = []; await act(post(`/api/${S.sid}/unir`, { p1: a, p2: p })); } else S.temp = [p];
   } else if (t === 'dos_puntos') {
     if (S.temp.length === 1) {
       S.temp.push(p);
-      showPrompt('Distancia real entre los dos puntos: <input type="number" id="dpMm" step="0.01" min="0.1"> mm', [
-        ['Calibrar', async () => {
+      showPrompt('ui.prompt.two_points', { input: '<input type="number" id="dpMm" step="0.01" min="0.1">' }, [
+        ['ui.prompt.calibrate', async () => {
           const mm = parseFloat($('dpMm').value);
-          if (!(mm > 0)) { toast('Escribe la distancia medida con calibre o regla.', true); return; }
+          if (!(mm > 0)) { toast(t('ui.toast.need_distance'), true); return; }
           const [a, b] = S.temp; await act(post(`/api/${S.sid}/calibrar/dos_puntos`, { p1: a, p2: b, mm })); setTool('navegar');
-        }, true], ['Cancelar', () => setTool('navegar')]]);
+        }, true], ['ui.prompt.cancel', () => setTool('navegar')]]);
       setTimeout(() => $('dpMm') && $('dpMm').focus(), 30);
     } else if (S.temp.length === 0) S.temp = [p];
   } else if (t === 'clic_cuadro') {
@@ -461,19 +529,19 @@ async function onClick(pt, ev) {
     S.cand = r.cuadro;
     const xs = r.cuadro.map((q) => q[0]), ys = r.cuadro.map((q) => q[1]);
     fit([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
-    showPrompt('¿Es este el cuadro de calibración?', [
-      ['Sí, usarlo', async () => { await act(post(`/api/${S.sid}/calibrar/clic/confirmar`)); S.cand = null; setTool('navegar'); }, true],
-      ['No, marcar esquinas', () => { S.cand = null; setTool('esquinas'); }]]);
+    showPrompt('ui.prompt.is_square', {}, [
+      ['ui.prompt.yes_use', async () => { await act(post(`/api/${S.sid}/calibrar/clic/confirmar`)); S.cand = null; setTool('navegar'); }, true],
+      ['ui.prompt.no_corners', () => { S.cand = null; setTool('esquinas'); }]]);
   } else if (t === 'esquinas') {
     if (S.temp.length < 4) S.temp.push(p);
     if (S.temp.length === 4) {
-      showPrompt('4 esquinas marcadas. Arrástralas para corregir si hace falta.', [
-        ['Aplicar', async () => { await act(post(`/api/${S.sid}/calibrar/esquinas`, { puntos: S.temp })); setTool('navegar'); const c = S.st && S.st.calibracion; if (c) toast(`Ortogonalidad tras rectificar: ${c.detalles.ortogonalidad_max_desv_grados}° · lados ${c.detalles.relacion_lados}:1`); }, true],
-        ['Deshacer', () => { S.temp.pop(); hidePrompt(); draw(); }]]);
+      showPrompt('ui.prompt.corners_done', {}, [
+        ['ui.prompt.apply', async () => { await act(post(`/api/${S.sid}/calibrar/esquinas`, { puntos: S.temp })); setTool('navegar'); const c = S.st && S.st.calibracion; if (c) toast(t('ui.cal.orthogonality_toast', { deg: c.detalles.ortogonalidad_max_desv_grados, ratio: c.detalles.relacion_lados })); }, true],
+        ['ui.prompt.undo', () => { S.temp.pop(); hidePrompt(); draw(); }]]);
     }
   } else if (t === 'agujero') {
     const d = parseFloat($('holeSize').value);
-    if (!(d > 0)) { toast('Escribe el diámetro medido con calibre.', true); return; }
+    if (!(d > 0)) { toast(t('ui.toast.need_diameter'), true); return; }
     await act(post(`/api/${S.sid}/agujero`, { tipo: 'circulo', c1: p, medida: d }));
   } else if (t === 'ranura') {
     if (S.temp.length === 1) {
@@ -483,11 +551,11 @@ async function onClick(pt, ev) {
   } else if (t === 'sesgo') {
     const dims = ($('biasDims').value || '').split(/[x×*,; ]+/).map(parseFloat).filter((v) => v > 0);
     const kind = $('biasKind').value;
-    if ((kind === 'circulo' && dims.length < 1) || (kind === 'rectangulo' && dims.length < 2)) { toast('Escribe la medida real del objeto (diámetro, o ancho × alto).', true); return; }
+    if ((kind === 'circulo' && dims.length < 1) || (kind === 'rectangulo' && dims.length < 2)) { toast(t('ui.toast.need_size'), true); return; }
     const st = await act(post(`/api/${S.sid}/sesgo`, { x: pt[0], y: pt[1], tipo: kind, medidas: dims }));
     if (st && st.medicion_sesgo) {
       const m = st.medicion_sesgo;
-      toast(`Medido ${m.medido_mm.map((v) => v.toFixed(2)).join(' × ')} mm frente a ${m.real_mm.join(' × ')} mm → sesgo ${m.sesgo_mm >= 0 ? '+' : ''}${m.sesgo_mm.toFixed(3)} mm por lado`, false, 7000);
+      toast(t('ui.bias.toast', { measured: m.medido_mm.map((v) => v.toFixed(2)).join(' × '), real: m.real_mm.join(' × '), bias: (m.sesgo_mm >= 0 ? '+' : '') + m.sesgo_mm.toFixed(3) }), false, 7000);
       setTool('navegar');
     }
   }
@@ -500,7 +568,7 @@ function openRoleMenu(pt, ev) {
   menu.dataset.x = pt[0]; menu.dataset.y = pt[1];
 }
 
-// ------------------------------------------------------------------------------------- eventos del visor
+// ------------------------------------------------------------------------------------- viewer events
 function bindViewer(canvas) {
   canvas.addEventListener('wheel', (e) => {
     if (!S.img) return;
@@ -519,7 +587,7 @@ function bindViewer(canvas) {
     const r = canvas.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
     $('roleMenu').hidden = true;
-    // ¿arrastrar una esquina ya marcada?
+    // dragging a corner already placed?
     if (S.tool === 'esquinas' && e.button === 0) {
       const i = S.temp.findIndex((p) => { const q = toScr(p[0], p[1]); return Math.hypot(q[0] - sx, q[1] - sy) < 10; });
       if (i >= 0) { S.dragPt = i; return; }
@@ -544,8 +612,8 @@ function bindViewer(canvas) {
   canvas.addEventListener('pointerup', async (e) => {
     if (S.dragPt >= 0) {
       const i = S.dragPt; S.dragPt = -1;
-      // al soltar, ajustar a la esquina más cercana
-      try { const sn = await post(`/api/${S.sid}/snap`, { x: S.temp[i][0], y: S.temp[i][1], tipo: 'esquina' }); if (sn.snap) S.temp[i] = [sn.x, sn.y]; } catch (er) { /* sin snap */ }
+      // on release, snap to the nearest corner
+      try { const sn = await post(`/api/${S.sid}/snap`, { x: S.temp[i][0], y: S.temp[i][1], tipo: 'esquina' }); if (sn.snap) S.temp[i] = [sn.x, sn.y]; } catch (er) { /* no snap */ }
       draw(); return;
     }
     const p = S.pan; S.pan = null;
@@ -564,59 +632,70 @@ function updatePos() {
 // ------------------------------------------------------------------------------------- panel
 const fmt = (v, n = 2) => (v == null || isNaN(v) ? '—' : Number(v).toFixed(n));
 const LEVEL_NOTE = {
-  marcadores: 'homografía de toda la hoja', escaneo: 'resolución del escáner', hoja: 'bordes de la hoja',
-  auto: 'cuadro detectado', clic: 'cuadro elegido con clic', esquinas: 'cuadro por 4 esquinas', dos_puntos: 'distancia entre 2 puntos',
+  marcadores: 'ui.cal.note.markers', escaneo: 'ui.cal.note.scan', hoja: 'ui.cal.note.sheet', auto: 'ui.cal.note.auto',
+  clic: 'ui.cal.note.click', esquinas: 'ui.cal.note.corners', dos_puntos: 'ui.cal.note.two_points',
 };
+const LEVEL_NAME = {
+  marcadores: 'ui.cal.level.markers', escaneo: 'ui.cal.level.scan', hoja: 'ui.cal.level.sheet', auto: 'ui.cal.level.auto',
+  clic: 'ui.cal.level.click', esquinas: 'ui.cal.level.corners', dos_puntos: 'ui.cal.level.two_points', ninguna: 'ui.cal.level.none',
+};
+const ROLE_LABEL = { pieza: 'ui.role.piece', agujero: 'ui.role.hole', ignorado: 'ui.role.ignored', calibracion: 'ui.role.calibration' };
+const PIECE_KIND = { pieza: 'ui.piece.name.part', trazo: 'ui.piece.name.stroke' };
+const SNAP_TYPE = { recta: 'ui.snap.type.line', arco: 'ui.snap.type.arc', 'círculo': 'ui.snap.type.circle' };
+function pieceName(name) {
+  const m = /^([a-z]+)_(\d+)$/.exec(name || '');
+  return m && PIECE_KIND[m[1]] ? t(PIECE_KIND[m[1]], { n: m[2] }) : name;
+}
 
 function renderPanel() {
   const st = S.st;
   const has = !!st;
   const cal = has && st.calibracion;
-  // chip superior
+  // top chip
   const chip = $('calChip');
   chip.hidden = !has;
   if (has) {
-    if (!cal) { chip.className = 'calchip none'; chip.textContent = 'Sin calibrar'; }
+    if (!cal) { chip.className = 'calchip none'; chip.textContent = t('ui.cal.uncalibrated'); }
     else {
       chip.className = 'calchip' + (cal.pendiente_confirmar || cal.confianza < 0.6 ? ' warn' : '');
-      chip.textContent = `${cal.etiqueta} · ±${fmt(cal.incertidumbre_100mm, 2)} mm en 100 mm`;
+      chip.textContent = t('ui.cal.chip', { label: cal.etiqueta, unc: fmt(cal.incertidumbre_100mm, 2) });
     }
   }
-  // tarjeta de calibración
+  // calibration card
   const box = $('calInfo');
-  if (!has) { box.className = 'calinfo empty'; box.textContent = 'Abre una imagen para empezar.'; }
+  if (!has) { box.className = 'calinfo empty'; box.textContent = t('ui.cal.empty'); }
   else if (!cal) {
     box.className = 'calinfo';
     const cands = st.candidatos_cuadro || [];
     if (cands.length >= 2) {
       const sides = cands.slice(0, 2).map((c) => c.lado_px).sort((a, b) => b - a);
       const diff = (100 * (sides[0] / sides[1] - 1)).toFixed(1);
-      box.innerHTML = `<div class="lvl">Elige el cuadro de referencia</div>
-        <p class="hint">Hay ${cands.length} cuadros en la foto (marcados en azul). Sus lados difieren ${diff} %, así que no pueden medir ambos ${fmt(st.parametros.ref_size_mm, 1)} mm.
-        Haz clic sobre el trazo del que mide ${fmt(st.parametros.ref_size_mm, 1)} mm.</p>
-        <div class="pending"><button class="btn small primary" id="btnPickSquare">Elegir cuadro</button></div>`;
+      box.innerHTML = `<div class="lvl">${t('ui.cal.choose_title')}</div>
+        <p class="hint">${t('ui.cal.choose_hint', { n: cands.length, diff, size: fmt(st.parametros.ref_size_mm, 1) })}</p>
+        <div class="pending"><button class="btn small primary" id="btnPickSquare">${t('ui.cal.choose_button')}</button></div>`;
       $('btnPickSquare').onclick = () => setTool('clic_cuadro');
     } else {
-      box.innerHTML = `<div class="lvl">Sin calibrar</div><p class="hint">No se encontró ninguna referencia automática. Usa <b>Clic en cuadro</b>, <b>4 esquinas</b> o <b>2 puntos</b>, o indica los dpi si es un escaneo.</p>`;
+      box.innerHTML = `<div class="lvl">${t('ui.cal.uncalibrated')}</div><p class="hint">${t('ui.cal.none_hint', { click: t('ui.cal.click_square'), corners: t('ui.cal.corners'), two: t('ui.cal.two_points') })}</p>`;
     }
   } else {
     const d = cal.detalles || {};
     let extra = '';
-    if (d.marcadores) extra += `<span>Marcadores</span><span>${d.marcadores} de ${d.marcadores_esperados} · residuo ${fmt(d.residuo_rms_mm, 3)} mm</span>`;
-    if (d.distorsion_modelo && d.distorsion_modelo !== 'ninguna') extra += `<span>Lente</span><span>distorsión ${d.distorsion_modelo} corregida</span>`;
-    if (d.modelo) extra += `<span>Perspectiva</span><span>${d.modelo === 'proyectivo' ? 'corregida' : 'no significativa (afín)'}</span>`;
-    if (d.ortogonalidad_max_desv_grados != null) extra += `<span>Ortogonalidad</span><span>${fmt(d.ortogonalidad_max_desv_grados, 2)}° · lados ${fmt(d.relacion_lados, 3)}:1</span>`;
-    if (d.verificacion_cuadro_mm) extra += `<span>Cuadro medido</span><span>${fmt(d.verificacion_cuadro_mm, 2)} mm (nominal ${fmt(d.verificacion_cuadro_nominal_mm, 1)})</span>`;
-    if (d.dpi) extra += `<span>Resolución</span><span>${fmt(d.dpi, 0)} dpi</span>`;
-    if (d.hoja) extra += `<span>Hoja</span><span>${d.hoja}</span>`;
+    const row = (k, v) => `<span>${t(k)}</span><span>${v}</span>`;
+    if (d.marcadores) extra += row('ui.cal.markers', t('ui.cal.markers.value', { n: d.marcadores, expected: d.marcadores_esperados, rms: fmt(d.residuo_rms_mm, 3) }));
+    if (d.distorsion_modelo && d.distorsion_modelo !== 'ninguna') extra += row('ui.cal.lens', t('ui.cal.lens.value', { model: d.distorsion_modelo }));
+    if (d.modelo) extra += row('ui.cal.perspective', d.modelo === 'proyectivo' ? t('ui.cal.perspective.corrected') : t('ui.cal.perspective.affine'));
+    if (d.ortogonalidad_max_desv_grados != null) extra += row('ui.cal.orthogonality', t('ui.cal.orthogonality.value', { deg: fmt(d.ortogonalidad_max_desv_grados, 2), ratio: fmt(d.relacion_lados, 3) }));
+    if (d.verificacion_cuadro_mm) extra += row('ui.cal.square_measured', t('ui.cal.square_measured.value', { mm: fmt(d.verificacion_cuadro_mm, 2), nominal: fmt(d.verificacion_cuadro_nominal_mm, 1) }));
+    if (d.dpi) extra += row('ui.cal.resolution', t('ui.cal.resolution.value', { dpi: fmt(d.dpi, 0) }));
+    if (d.hoja) extra += row('ui.cal.sheet_used', d.hoja);
     box.className = 'calinfo';
-    box.innerHTML = `<div class="lvl">${cal.etiqueta}</div><div class="muted" style="font-size:12.5px">${LEVEL_NOTE[cal.nivel] || ''}</div>
-      <div class="bar-conf" title="Confianza ${fmt(cal.confianza * 100, 0)} %"><i style="width:${Math.round(cal.confianza * 100)}%"></i></div>
-      <div class="nums"><span>Escala</span><span>${fmt(cal.mm_por_px, 5)} mm/px</span>
-      <span>Incertidumbre</span><span>±${fmt(cal.incertidumbre_100mm, 3)} mm en 100 mm (95 %)</span>${extra}</div>
+    box.innerHTML = `<div class="lvl">${cal.etiqueta}</div><div class="muted" style="font-size:12.5px">${LEVEL_NOTE[cal.nivel] ? t(LEVEL_NOTE[cal.nivel]) : ''}</div>
+      <div class="bar-conf" title="${t('ui.cal.confidence', { pct: fmt(cal.confianza * 100, 0) })}"><i style="width:${Math.round(cal.confianza * 100)}%"></i></div>
+      <div class="nums">${row('ui.cal.scale', `${fmt(cal.mm_por_px, 5)} mm/px`)}
+      ${row('ui.cal.uncertainty', t('ui.cal.uncertainty.value', { unc: fmt(cal.incertidumbre_100mm, 3) }))}${extra}</div>
       ${cal.avisos && cal.avisos.length ? `<ul class="warn">${cal.avisos.map((a) => `<li>${a}</li>`).join('')}</ul>` : ''}
-      ${cal.pendiente_confirmar ? `<div class="pending"><span>Pendiente de confirmar.</span><button class="btn small primary" id="btnConfirmCal">Confirmar</button></div>` : ''}
-      ${(st.candidatos_cuadro || []).length >= 2 ? `<p class="hint">También hay ${st.candidatos_cuadro.length} cuadros dibujados (en azul). Si uno es tu referencia, elígelo: <button class="btn small" id="btnPickSquare2">Elegir cuadro</button></p>` : ''}`;
+      ${cal.pendiente_confirmar ? `<div class="pending"><span>${t('ui.cal.pending')}</span><button class="btn small primary" id="btnConfirmCal">${t('ui.cal.confirm')}</button></div>` : ''}
+      ${(st.candidatos_cuadro || []).length >= 2 ? `<p class="hint">${t('ui.cal.also_squares', { n: st.candidatos_cuadro.length })} <button class="btn small" id="btnPickSquare2">${t('ui.cal.choose_button')}</button></p>` : ''}`;
     const bp = $('btnPickSquare2');
     if (bp) bp.onclick = () => setTool('clic_cuadro');
     const bc = $('btnConfirmCal');
@@ -626,26 +705,26 @@ function renderPanel() {
     };
     if (d.dpi) $('dpiIn').placeholder = fmt(d.dpi, 0);
   }
-  $('calLog').innerHTML = has ? (st.intentos || []).map((i) => `<li class="${i.ok ? 'ok' : 'no'}"><b>${i.nivel}</b>: ${i.motivo}</li>`).join('') : '';
-  // grosor
+  $('calLog').innerHTML = has ? (st.intentos || []).map((i) => `<li class="${i.ok ? 'ok' : 'no'}"><b>${LEVEL_NAME[i.nivel] ? t(LEVEL_NAME[i.nivel]) : i.nivel}</b>: ${i.motivo}</li>`).join('') : '';
+  // stroke width
   if (has) {
     const g = st.grosor;
-    $('strokeInfo').textContent = `Grosor del trazo: ${fmt(g.mediana_px, 1)} px` + (g.mediana_mm != null ? ` = ${fmt(g.mediana_mm, 2)} mm (±${fmt(g.dispersion_mm / 2, 2)})` : '') + (st.res === 'full' ? '' : '');
+    $('strokeInfo').textContent = t('ui.det.stroke', { px: fmt(g.mediana_px, 1) }) + (g.mediana_mm != null ? t('ui.det.stroke_mm', { mm: fmt(g.mediana_mm, 2), spread: fmt(g.dispersion_mm / 2, 2) }) : '');
   }
-  // parámetros (reflejar lo que tiene el servidor sin pisar lo que el usuario está moviendo)
+  // parameters (mirror the server without overwriting what the user is moving)
   if (has && !S.pending) syncParams(st.parametros);
   modeUi();
-  // sesgo
+  // pencil bias
   if (has) {
     const b = st.sesgo;
-    $('biasInfo').textContent = b.mediciones ? `Sesgo medido: ${b.mm >= 0 ? '+' : ''}${fmt(b.mm, 3)} mm por lado (${b.mediciones} medición${b.mediciones > 1 ? 'es' : ''}). Se aplica antes de la holgura.` : 'Sin perfil. Calca una moneda o un bloque de medida conocida y mídelo aquí.';
+    $('biasInfo').textContent = b.mediciones ? t('ui.bias.measured', { bias: (b.mm >= 0 ? '+' : '') + fmt(b.mm, 3), n: b.mediciones }) : t('ui.bias.none_hint');
     $('biasOn').checked = !!b.activo;
   }
   renderPieces();
-  // exportar
+  // export
   const ok = has && !!cal && st.piezas.length > 0;
   for (const id of ['btnSvg', 'btnDxf', 'btnReport']) $(id).disabled = !ok;
-  // snap geométrico
+  // geometric snap
   if (has) {
     const rep = st.piezas.flatMap((p) => p.snap || []);
     const cand = rep.filter((e) => e.candidato);
@@ -654,11 +733,11 @@ function renderPanel() {
     else {
       const byType = {};
       for (const e of cand) { byType[e.tipo] = byType[e.tipo] || []; byType[e.tipo].push(e.desviacion_mm); }
-      const parts = Object.entries(byType).map(([k, v]) => `${v.length} ${k}${v.length > 1 ? (k.endsWith('o') ? 's' : 's') : ''} (desv. máx ${fmt(Math.max(...v), 3)} mm)`);
-      $('snapReport').textContent = parts.length ? (st.parametros.snap_enabled ? 'Aplicado: ' : 'Se pueden ajustar: ') + parts.join(', ') : 'Ningún tramo cumple la tolerancia.';
+      const parts = Object.entries(byType).map(([k, v]) => t('ui.snap.item', { count: SNAP_TYPE[k] ? t(SNAP_TYPE[k], { n: v.length }) : `${v.length} ${k}`, dev: fmt(Math.max(...v), 3) }));
+      $('snapReport').textContent = parts.length ? (st.parametros.snap_enabled ? t('ui.snap.applied') : t('ui.snap.possible')) + parts.join(', ') : t('ui.snap.none');
     }
   }
-  if (has) $('statusTime').textContent = `cálculo ${st.tiempos_ms.total ?? 0} ms`;
+  if (has) $('statusTime').textContent = t('ui.status.time', { ms: st.tiempos_ms.total ?? 0 });
 }
 
 function syncParams(p) {
@@ -674,10 +753,7 @@ function syncParams(p) {
 }
 
 const CLR_HELP = {
-  replica: 'Positiva: la réplica sale más chica por fuera y con agujeros más grandes (entra con juego en su alojamiento). Negativa: ajuste a presión. Típico en FDM 0.4 mm: +0.10 a +0.20 para deslizar, 0 a −0.05 para presión.',
-  pared_interior: 'Positiva: achica el contorno exterior; la pared conserva su espesor.',
-  pared_exterior: 'Positiva: agranda la cavidad para que la pieza real entre con juego; la pared conserva su espesor. +0.15 es un buen inicio en FDM 0.4 mm.',
-  literal: 'El trazo literal no admite holgura.',
+  replica: 'ui.clr_help.replica', pared_interior: 'ui.clr_help.inner_wall', pared_exterior: 'ui.clr_help.outer_wall', literal: 'ui.clr_help.literal',
 };
 function modeUi() {
   const m = $('mode').value;
@@ -685,7 +761,7 @@ function modeUi() {
   $('literalBox').hidden = m !== 'literal';
   $('clearBox').style.opacity = m === 'literal' ? 0.45 : 1;
   $('clr').disabled = m === 'literal';
-  $('clrHelp').textContent = CLR_HELP[m];
+  $('clrHelp').textContent = CLR_HELP[m] ? t(CLR_HELP[m]) : '';
 }
 
 function renderPieces() {
@@ -698,23 +774,25 @@ function renderPieces() {
     if (l.rol === 'agujero' && !l.manual) continue;
     if (l.rol === 'marcador' || l.rol === 'fuera') continue;
     const p = pieceByLoop.get(l.id);
-    const name = p ? p.nombre.replace('_', ' ') : (l.rol === 'calibracion' ? 'Cuadro de calibración' : 'Lazo');
+    const name = p ? pieceName(p.nombre) : (l.rol === 'calibracion' ? t('ui.piece.calib_square') : t('ui.piece.loop'));
     const ender = p && p.enderezado && p.enderezado.giro_deg !== 0 && p.caja_enderezada_mm;
     const caja = ender ? p.caja_enderezada_mm : p && p.caja_mm;
-    const giro = ender ? ` · al exportar gira ${fmt(Math.abs(p.enderezado.giro_deg), 1)}° ${p.enderezado.giro_deg > 0 ? '↻' : '↺'}` : '';
-    const meta = p && !p.caja_mm ? (p.avisos[0] || 'Contorno no válido.') : p ? `${fmt(caja[0], 1)} × ${fmt(caja[1], 1)} mm${giro} · ${p.agujeros} agujero${p.agujeros === 1 ? '' : 's'} · cerrada` + (p.reconstruidos_px.length ? ` · ${p.reconstruidos_px.length} tramo${p.reconstruidos_px.length > 1 ? 's' : ''} reconstruido${p.reconstruidos_px.length > 1 ? 's' : ''}` : '')
+    const giro = ender ? t('ui.piece.rotates', { deg: fmt(Math.abs(p.enderezado.giro_deg), 1), arrow: p.enderezado.giro_deg > 0 ? '↻' : '↺' }) : '';
+    const meta = p && !p.caja_mm ? (p.avisos[0] || t('ui.piece.invalid'))
+      : p ? t('ui.piece.summary', { w: fmt(caja[0], 1), h: fmt(caja[1], 1), rotation: giro, holes: t('ui.piece.holes', { n: p.agujeros }) })
+          + (p.reconstruidos_px.length ? t('ui.piece.rebuilt', { n: p.reconstruidos_px.length }) : '')
       : (l.motivo || '');
     const checked = p && S.exportSel.has(p.nombre) ? 'checked' : '';
     rows.push(`<div class="item${S.highlight === l.id ? ' sel' : ''}" data-loop="${l.id}" data-x="${l.ref[0]}" data-y="${l.ref[1]}">
-      <input type="checkbox" class="exp" ${p ? '' : 'disabled'} ${checked} title="Incluir al exportar" data-name="${p ? p.nombre : ''}">
+      <input type="checkbox" class="exp" ${p ? '' : 'disabled'} ${checked} title="${t('ui.piece.include')}" data-name="${p ? p.nombre : ''}">
       <div><div>${name}</div><div class="meta" title="${p && p.enderezado ? p.enderezado.texto : ''}">${meta}</div></div>
-      ${l.rol === 'calibracion' ? '<span class="meta">referencia</span>' : `<select class="role" title="Clasificación">
-        <option value="pieza" ${l.rol === 'pieza' ? 'selected' : ''}>pieza</option>
-        <option value="agujero" ${l.rol === 'agujero' ? 'selected' : ''}>agujero</option>
-        <option value="ignorado" ${l.rol === 'ignorado' ? 'selected' : ''}>no es pieza</option>
-        <option value="auto">automático</option></select>`}</div>`);
+      ${l.rol === 'calibracion' ? `<span class="meta">${t('ui.piece.reference')}</span>` : `<select class="role" title="${t('ui.piece.classification')}">
+        <option value="pieza" ${l.rol === 'pieza' ? 'selected' : ''}>${t('ui.role.piece')}</option>
+        <option value="agujero" ${l.rol === 'agujero' ? 'selected' : ''}>${t('ui.role.hole')}</option>
+        <option value="ignorado" ${l.rol === 'ignorado' ? 'selected' : ''}>${t('ui.role.ignored')}</option>
+        <option value="auto">${t('ui.role.auto')}</option></select>`}</div>`);
   }
-  box.innerHTML = rows.length ? rows.join('') : '<p class="muted">No hay lazos cerrados. Sube la sensibilidad o une los extremos marcados en rojo.</p>';
+  box.innerHTML = rows.length ? rows.join('') : `<p class="muted">${t('ui.pieces.no_loops')}</p>`;
   box.querySelectorAll('.item').forEach((it) => {
     it.addEventListener('click', (e) => {
       if (e.target.closest('select, input')) return;
@@ -731,10 +809,10 @@ function renderPieces() {
     const cb = it.querySelector('input.exp');
     cb.addEventListener('change', () => { if (cb.checked) S.exportSel.add(cb.dataset.name); else S.exportSel.delete(cb.dataset.name); });
   });
-  // abiertos
-  $('openList').innerHTML = st.abiertos.map((g, i) => `<div class="item open"><span></span><div><div class="state-open">Contorno abierto, falta unir</div>
-    <div class="meta">extremos a ${fmt(g.distancia_px / (st.calibracion ? st.calibracion.px_por_mm : 1), 1)} ${st.calibracion ? 'mm' : 'px'}</div></div>
-    <div class="row"><button class="btn small" data-open="${i}" data-act="ver">Ver</button><button class="btn small primary" data-open="${i}" data-act="unir">Unir</button></div></div>`).join('');
+  // open outlines
+  $('openList').innerHTML = st.abiertos.map((g, i) => `<div class="item open"><span></span><div><div class="state-open">${t('ui.open.title')}</div>
+    <div class="meta">${t('ui.open.ends', { d: fmt(g.distancia_px / (st.calibracion ? st.calibracion.px_por_mm : 1), 1), unit: st.calibracion ? 'mm' : 'px' })}</div></div>
+    <div class="row"><button class="btn small" data-open="${i}" data-act="ver">${t('ui.open.show')}</button><button class="btn small primary" data-open="${i}" data-act="unir">${t('ui.open.join')}</button></div></div>`).join('');
   $('openList').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     const g = st.abiertos[+b.dataset.open];
     if (b.dataset.act === 'ver') {
@@ -742,17 +820,17 @@ function renderPieces() {
       fit([Math.min(...xs) - 40, Math.min(...ys) - 40, Math.max(...xs) + 40, Math.max(...ys) + 40]);
     } else act(post(`/api/${S.sid}/unir`, { p1: g.par[0], p2: g.par[1] }));
   }));
-  // agujeros insertados
-  $('holeList').innerHTML = st.agujeros.map((h) => `<div class="item"><div>${h.tipo === 'circulo' ? 'Círculo Ø' : 'Ranura de ancho '}${fmt(h.medida, 2)} mm <span class="meta">insertado</span></div>
-    <button class="btn small ghost" data-hole="${h.id}">Quitar</button></div>`).join('');
+  // inserted holes
+  $('holeList').innerHTML = st.agujeros.map((h) => `<div class="item"><div>${h.tipo === 'circulo' ? t('ui.holes.circle_item', { d: fmt(h.medida, 2) }) : t('ui.holes.slot_item', { d: fmt(h.medida, 2) })} <span class="meta">${t('ui.holes.inserted')}</span></div>
+    <button class="btn small ghost" data-hole="${h.id}">${t('ui.holes.remove')}</button></div>`).join('');
   $('holeList').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => act(del(`/api/${S.sid}/agujero/${b.dataset.hole}`))));
 }
 
-// ------------------------------------------------------------------------------------- exportar
+// ------------------------------------------------------------------------------------- export
 async function download(kind) {
   if (!S.sid) return;
   const names = S.st.piezas.map((p) => p.nombre).filter((n) => S.exportSel.has(n));
-  if (!names.length) { toast('Marca al menos una pieza para exportar.', true); return; }
+  if (!names.length) { toast(t('ui.toast.need_selection'), true); return; }
   const q = new URLSearchParams({ piezas: names.length === S.st.piezas.length ? 'todas' : names.join(','), estilo: $('dxfStyle').value });
   const path = { svg: 'exportar.svg', dxf: 'exportar.dxf', zip: 'informe.zip' }[kind];
   await run(async () => {
@@ -762,11 +840,11 @@ async function download(kind) {
     const m = cd.match(/filename="([^"]+)"/);
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = m ? m[1] : path;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    toast(kind === 'zip' ? 'Informe descargado.' : `${kind.toUpperCase()} descargado (${names.length} pieza${names.length > 1 ? 's' : ''}).`);
+    toast(kind === 'zip' ? t('ui.toast.report_downloaded') : t('ui.toast.downloaded', { kind: kind.toUpperCase(), n: names.length }));
   });
 }
 
-// ------------------------------------------------------------------------------------- enlaces de la interfaz
+// ------------------------------------------------------------------------------------- interface bindings
 function bindUi() {
   $('fileInput').addEventListener('change', (e) => openFile(e.target.files[0]));
   $('btnOpen').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') $('fileInput').click(); });
@@ -781,6 +859,7 @@ function bindUi() {
   $('viewMode').addEventListener('change', () => { $('viewers').className = 'viewers' + ($('viewMode').value === 'both' ? '' : ' ' + $('viewMode').value); resize(); });
   $('showContact').addEventListener('change', draw);
   $('btnGuide').addEventListener('click', () => $('guide').showModal());
+  $('langSel').addEventListener('change', () => setLang($('langSel').value).catch((e) => toast(e.message, true)));
 
   const slider = (id, out, key, dec, sign) => {
     $(id).addEventListener('input', () => {
@@ -799,7 +878,7 @@ function bindUi() {
   field('refSize', 'ref_size_mm'); field('sqConv', 'square_convention', String); field('biasOn', 'bias_enabled'); field('straighten', 'straighten', String);
   $('mode').addEventListener('change', () => {
     const m = $('mode').value; const body = { mode: m };
-    // valores por defecto de holgura según el modo (0.00 en réplica, +0.15 en pared exterior)
+    // default clearance per mode (0.00 for a copy, +0.15 for an outer wall)
     if (m === 'pared_exterior' && Math.abs(parseFloat($('clr').value)) < 1e-9) body.holgura_mm = 0.15;
     if (m === 'replica' && Math.abs(parseFloat($('clr').value) - 0.15) < 1e-9) body.holgura_mm = 0;
     modeUi(); setParam(body);
@@ -807,7 +886,7 @@ function bindUi() {
   $('btnAutoCal').addEventListener('click', () => act(post(`/api/${S.sid}/calibrar/auto`)));
   $('btnDpi').addEventListener('click', () => {
     const v = parseFloat($('dpiIn').value || $('dpiIn').placeholder);
-    if (!(v > 0)) { toast('Escribe la resolución del escaneo en dpi.', true); return; }
+    if (!(v > 0)) { toast(t('ui.toast.need_dpi'), true); return; }
     act(post(`/api/${S.sid}/calibrar/dpi`, { dpi: v }));
   });
   $('paperSize').addEventListener('change', () => document.querySelectorAll('label.custom').forEach((l) => (l.hidden = $('paperSize').value !== 'personalizado')));
@@ -820,8 +899,8 @@ function bindUi() {
   $('roleMenu').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     const m = $('roleMenu'); m.hidden = true;
     act(post(`/api/${S.sid}/rol`, { x: +m.dataset.x, y: +m.dataset.y, rol: b.dataset.rol })).then((st) => {
-      // "Pieza" sobre un contorno abierto: el servidor intenta cerrarlo y cuenta qué hizo
-      if (st && st.mensaje_rol) toast(st.mensaje_rol.ok ? `Pieza marcada: ${st.mensaje_rol.motivo}. Las uniones se ven en ámbar; "Quitar uniones manuales" las deshace.` : `No se pudo marcar la pieza: ${st.mensaje_rol.motivo}.`, !st.mensaje_rol.ok, 7000);
+      // "Part" on an open outline: the server tries to close it and reports what it did
+      if (st && st.mensaje_rol) toast(st.mensaje_rol.ok ? t('ui.toast.piece_marked', { reason: st.mensaje_rol.motivo, clear: t('ui.joins.clear') }) : t('ui.toast.piece_failed', { reason: st.mensaje_rol.motivo }), !st.mensaje_rol.ok, 7000);
     });
   }));
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#roleMenu') && e.target !== cPhoto) $('roleMenu').hidden = true; });
@@ -844,3 +923,4 @@ function bindUi() {
 
 bindUi();
 resize();
+initI18n();

@@ -91,7 +91,7 @@ def test_template_pdf(client):
 
 def test_index(client):
     r = client.get("/")
-    assert r.status_code == 200 and "Calco a CAD" in r.text
+    assert r.status_code == 200 and 'data-i18n="app.name"' in r.text
     assert client.get("/static/app.js").status_code == 200
 
 
