@@ -254,7 +254,10 @@ def api_params(sid: str, p: dict, res: str = "preview"):
 @app.post("/api/{sid}/role")
 def api_role(sid: str, body: dict):
     S = get(sid)
-    x, y, role = float(body["x"]), float(body["y"]), body["role"]
+    role = body.get("role")
+    if role not in (*topology.ROLES_USER, "auto"):
+        raise HTTPException(400, tr("server.error.bad_role", role=role))
+    x, y = float(body["x"]), float(body["y"])
     msg = None
     if role == topology.ROLE_PIECE and S.topo("preview").loop_at(*pipeline.to_res([(x, y)], S.f)[0]) is None:
         # open outline: try to close it around the point with the fewest joins

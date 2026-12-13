@@ -122,3 +122,32 @@ def test_role_piece_on_open_contour_closes_it(client, tmp_path_factory):
     # "Remove manual joins" leaves it as it was
     r = client.delete(f"/api/{sid}/joins").json()
     assert len(r["pieces"]) == n0
+
+
+def test_role_menu_and_role_validation(client, opened):
+    """The role menu must send a valid role, and a request without one must not crash the server."""
+    st, _ = opened
+    sid = st["sid"]
+    r = client.post(f"/api/{sid}/role", json={"x": 10.0, "y": 10.0})
+    assert r.status_code == 400
+    r = client.post(f"/api/{sid}/role", json={"x": 10.0, "y": 10.0, "role": "banana"})
+    assert r.status_code == 400
+    r = client.post(f"/api/{sid}/role", json={"x": 10.0, "y": 10.0, "role": "auto"})
+    assert r.status_code == 200
+
+
+def test_every_dataset_read_in_js_has_a_data_attribute():
+    """Every `x.dataset.foo` that app.js reads must be written as `data-foo` in index.html or in the HTML
+    that app.js builds. A rename on one side only (data-rol vs dataset.role) broke the role menu in 1.4.0."""
+    import re
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "src" / "calco" / "static"
+    js = (static / "app.js").read_text(encoding="utf-8")
+    html = (static / "index.html").read_text(encoding="utf-8")
+    reads = set(re.findall(r"\.dataset\.([A-Za-z0-9_]+)\b(?!\s*=[^=])", js))
+    written = set(re.findall(r"\bdata-([a-z0-9-]+)\s*=", html + js))
+    written |= set(re.findall(r"\.dataset\.([A-Za-z0-9_]+)\s*=[^=]", js))
+    to_attr = lambda name: re.sub(r"[A-Z]", lambda m: "-" + m.group(0).lower(), name)  # noqa: E731
+    missing = sorted(n for n in reads if to_attr(n) not in written and n not in written)
+    assert not missing, f"app.js reads dataset.{missing} but no element sets data-{[to_attr(m) for m in missing]}"

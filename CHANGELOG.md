@@ -2,6 +2,13 @@
 
 Entries before 1.4.0 are kept in their original Spanish.
 
+## 1.4.1
+
+- Fixed: choosing *Part*, *Hole*, *Not a part* or *Automatic* in the click menu made the server fail
+  with `KeyError: 'role'`. The menu buttons still used the old `data-rol` attribute after the English
+  rename, so no role was sent. The server now answers with a clear error if the role is missing or
+  unknown, and a test checks that every `dataset` value the interface reads is actually set.
+
 ## 1.4.0
 
 - **English and Spanish interface, with a language selector** in the top bar. Everything the user sees

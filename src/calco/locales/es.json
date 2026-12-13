@@ -361,6 +361,7 @@
   "server.error.no_square_frame": "No se encontró un marco cuadrado en ese trazo. Marca las 4 esquinas a mano.",
   "server.error.no_proposed_square": "No hay un cuadro propuesto para confirmar.",
   "server.error.four_corners": "Marca exactamente 4 esquinas.",
+  "server.error.bad_role": "Clasificación desconocida ({role}). Usa pieza, agujero, no es pieza o automático.",
   "server.error.no_sheet": "No se ven los 4 bordes de la hoja sobre un fondo más oscuro.",
   "server.error.nothing_to_export": "No hay piezas para exportar. Revisa la calibración y la lista de piezas.",
   "server.error.calibrate_first": "Calibra la escala antes de exportar.",

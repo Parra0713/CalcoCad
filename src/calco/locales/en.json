@@ -361,6 +361,7 @@
   "server.error.no_square_frame": "No square frame was found on that stroke. Mark the 4 corners by hand.",
   "server.error.no_proposed_square": "There is no proposed square to confirm.",
   "server.error.four_corners": "Mark exactly 4 corners.",
+  "server.error.bad_role": "Unknown classification ({role}). Use part, hole, not a part or automatic.",
   "server.error.no_sheet": "The 4 edges of the sheet are not visible on a darker background.",
   "server.error.nothing_to_export": "There are no parts to export. Check the calibration and the parts list.",
   "server.error.calibrate_first": "Calibrate the scale before exporting.",
